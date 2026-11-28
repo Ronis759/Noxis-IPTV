@@ -161,5 +161,9 @@ CI проверяет, что `gradle/wrapper/gradle-wrapper.jar` совпада
 остаются аппаратными. Нативный код собран под Android 6+ (API 23), поэтому на
 Android 5 (API 21) этот звук может не заработать.
 
+Анимации «жидкое стекло» (tvOS) перенесены из CleanYourTV
+(https://github.com/Gathin23/cleanyourtv, MIT License, Copyright (c) 2026 Gathin) —
+текст лицензии в `app/src/main/assets/licenses.txt`.
+
 ## Лицензия
 [MIT](LICENSE). Правообладателя и год при необходимости замените на свои.

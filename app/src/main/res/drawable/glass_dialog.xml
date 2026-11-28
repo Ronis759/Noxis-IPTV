@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Стеклянная панель диалога (стиль Noxis_TV_Launcher): полупрозрачная заливка с бликом сверху и светлая кромка. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp"/>
+            <gradient
+                android:angle="270"
+                android:startColor="#CC1B2228"
+                android:endColor="#B3151A20"/>
+            <stroke android:width="2dp" android:color="#44FFFFFF"/>
+        </shape>
+    </item>
+</layer-list>

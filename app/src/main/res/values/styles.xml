@@ -2,4 +2,9 @@
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
+
+    <!-- Стеклянные диалоги: полупрозрачная панель с бликом и светлой кромкой (стиль Noxis_TV_Launcher). -->
+    <style name="GlassDialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/glass_dialog</item>
+    </style>
 </resources>

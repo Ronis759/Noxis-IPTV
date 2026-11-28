@@ -1,4 +1,4 @@
-package app.iptv.tv
+﻿package app.iptv.tv
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -161,6 +161,8 @@ class MainActivity : Activity() {
     private var reopenSetup = false                            // после смены цветовой схемы вернуться в настройки
     private lateinit var btTheme: Button
     private lateinit var btLang: Button
+    private lateinit var btGlass: Button                       // переключатель стеклянного интерфейса
+    private lateinit var btTvos: Button                        // переключатель анимаций tvOS («жидкое стекло»)
     private var query = ""                                     // текст поиска каналов
     private val history = ArrayList<String>()                  // история просмотра: Channel.okey, свежие первыми
     private val resume = LinkedHashMap<String, Long>()         // позиции в архиве: «okey@начало» -> мс
@@ -288,6 +290,8 @@ class MainActivity : Activity() {
         setContentView(root)
 
         Theme.use(prefs.getString("theme", "teal"))
+        Glass.on = prefs.getBoolean("glass", true) && Theme.current.id != "contrast"
+        LiquidGlass.enabled = prefs.getBoolean("tvos", true)
         reopenSetup = prefs.getBoolean("reopen", false)
         if (reopenSetup) prefs.edit().remove("reopen").apply()
         restoring = prefs.getBoolean("restoring", false)
@@ -434,6 +438,7 @@ class MainActivity : Activity() {
         )
 
         buildHud(); buildSeek(); buildPanels(); buildSetup(); buildServers(); buildToast(); applyFont()
+        LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
         // тип архива по умолчанию — flussonic (один раз переводим и ранее сохранённое значение по умолчанию)
         if (prefs.getInt("ctv", 0) < 1) prefs.edit().putString("ct", "flussonic").putInt("ctv", 1).apply()
         ctype = prefs.getString("ct", "flussonic") ?: "flussonic"
@@ -457,7 +462,7 @@ class MainActivity : Activity() {
     }
 
     /* ---------- интерфейс ---------- */
-    private fun roundBg(c: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(16).toFloat() }
+    private fun roundBg(c: Int): android.graphics.drawable.Drawable = Glass.bg(c, radiusDp = 16f)
 
     private fun buildHud() {
         hudBox = LinearLayout(this).apply {
@@ -608,9 +613,7 @@ class MainActivity : Activity() {
 
     private fun lv(): ListView = ListView(this).apply {
         divider = null
-        selector = GradientDrawable().apply {   // заметная подсветка: заливка акцентным цветом и рамка
-            setColor(Theme.selector); setStroke(dp(2), Theme.accent); cornerRadius = dp(10).toFloat()
-        }
+        selector = Glass.bg(Theme.selector, Glass.overWhite(Theme.selector, 0x38), 10f)   // заметная стеклянная подсветка
         isFocusable = true
         adapter = RowAdapter(this@MainActivity)
     }
@@ -619,7 +622,7 @@ class MainActivity : Activity() {
     private fun panel(title: View, b: ListView, frac: Float, g: Int): LinearLayout {
         val p = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panelColor())
+            background = Glass.bg(panelColor())
             setPadding(dp(20), dp(20), dp(20), dp(20))
             visibility = View.GONE
         }
@@ -679,7 +682,7 @@ class MainActivity : Activity() {
         chList.onItemLongClickListener = AdapterView.OnItemLongClickListener { _, _, pos, _ ->
             if (pos in shown.indices) {
                 val c = shown[pos]
-                android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                android.app.AlertDialog.Builder(this, R.style.GlassDialog)
                     .setTitle(c.name)
                     .setItems(arrayOf(if (isFav(c)) L.t("★ Убрать из избранного") else L.t("★ В избранное"), L.t("▣ Добавить в категорию"), L.t("⇅ Переместить (↑/↓)"), L.t("↺ Архив канала"))) { _, w ->
                         if (w == 0) favAt(pos) else if (w == 1) showCategoryPicker(c) else if (w == 2) startMove(pos) else { setZap(); playChan(c); closePanels(); openArch() }
@@ -701,16 +704,11 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Фон с заметной рамкой и цветом в фокусе (для навигации пультом). */
-    private fun focusBg(normal: Int, stroke: Int, fill: Int): StateListDrawable {
-        fun shape(f: Int, st: Int, w: Int) = GradientDrawable().apply { setColor(f); setStroke(dp(w), st); cornerRadius = dp(8).toFloat() }
-        return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), shape(fill, Theme.accent, 3))
-            addState(intArrayOf(), shape(normal, stroke, 1))
-        }
-    }
+    /** Фон поля ввода: стекло с подсветкой в фокусе; [stroke] не используется — кромку даёт стекло. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun focusBg(normal: Int, stroke: Int, fill: Int): android.graphics.drawable.Drawable = Glass.bg(normal, fill, 12f)
 
-    /** Кнопка для ТВ: тёмная, а в фокусе — яркая бирюзовая с тёмным текстом и белой рамкой. */
+    /** Кнопка для ТВ: стекло, в фокусе — акцентное со светлой кромкой и тёмным текстом. */
     private fun tvButton(t: String): Button = Button(this).apply {
         text = t; textSize = 18f; isAllCaps = false
         stateListAnimator = null
@@ -720,12 +718,8 @@ class MainActivity : Activity() {
         setTextColor(ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
             intArrayOf(Theme.onAccent, Theme.onAccent, Color.WHITE)))
-        fun shape(f: Int, st: Int, w: Int) = GradientDrawable().apply { setColor(f); setStroke(dp(w), st); cornerRadius = dp(8).toFloat() }
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), shape(Theme.accent, Color.WHITE, 4))
-            addState(intArrayOf(android.R.attr.state_pressed), shape(Theme.accent, Color.WHITE, 4))
-            addState(intArrayOf(), shape(Theme.btn, Theme.stroke, 1))
-        }
+        // стекло: обычное — тёмное с тонкой кромкой, в фокусе — акцентное со светлой кромкой
+        background = Glass.bg(Theme.btn, Theme.accent, 8f)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
     }
 
@@ -881,15 +875,13 @@ class MainActivity : Activity() {
     }
 
     private fun styleRail(v: TextView, active: Boolean, special: Boolean = false) {
-        fun shape(f: Int, st: Int, wd: Int) = GradientDrawable().apply { setColor(f); setStroke(dp(wd), st); cornerRadius = dp(12).toFloat() }
-        v.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), shape(Theme.accent, Color.WHITE, 3))
-            addState(intArrayOf(), when {
-                special -> shape(Theme.accent, Theme.accent, 1)
-                active -> shape(Theme.card, Theme.accent, 2)
-                else -> shape(Theme.btn, Theme.stroke, 1)
-            })
+        // стекло: в фокусе — акцентное, у активного пункта кромка акцентная
+        val normal = when {
+            special -> Theme.accent
+            active -> Glass.overWhite(Theme.card, 0x30)
+            else -> Theme.btn
         }
+        v.background = Glass.bg(normal, Theme.accent, 12f)
         val idle = if (special) Theme.onAccent else if (active) Theme.accent else Color.WHITE
         v.setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(Theme.onAccent, idle)))
     }
@@ -972,14 +964,12 @@ class MainActivity : Activity() {
         panelDim = v.coerceIn(DIM_MIN, 100)
         prefs.edit().putInt("dim", panelDim).apply()
         val c = panelColor()
-        for (p in listOf(chPanel, arPanel, srvPanel)) p.setBackgroundColor(c)
+        for (p in listOf(chPanel, arPanel, srvPanel)) p.background = Glass.bg(c)
         dimOverlay.setBackgroundColor(c)
         btDim.text = dimLabel()
     }
 
-    private fun cardBg() = GradientDrawable().apply {
-        setColor(Theme.card); setStroke(dp(1), Theme.cardStroke); cornerRadius = dp(14).toFloat()
-    }
+    private fun cardBg(): android.graphics.drawable.Drawable = Glass.bg(Theme.card, Glass.overWhite(Theme.card, 0x38), 14f)
 
     private fun buildSetup() {
         val gray = Theme.gray
@@ -1207,6 +1197,14 @@ class MainActivity : Activity() {
         tvUpdStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, 0) }
         val btAbout = small(tvButton(L.t("О программе"))).apply { setOnClickListener { showAbout() } }
 
+        // ----- Стекло: экран пересоздаётся, чтобы фоны и анимации перестроились -----
+        btGlass = small(tvButton(glassLabel())).apply {
+            setOnClickListener { toggleGlass() }
+        }
+        btTvos = small(tvButton(tvosLabel())).apply {
+            setOnClickListener { toggleTvos() }
+        }
+
         // ----- Группы каналов: нажатие — показать / скрыть -----
         groupsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         tvGroupsInfo = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, dp(2)) }
@@ -1227,7 +1225,7 @@ class MainActivity : Activity() {
         section(L.t("Обновление")) { addView(btReload); addView(btUpd); addView(tvUpdStat); addView(tvStat) }
         section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh); addView(btSleepTimer) }
         section(L.t("Оформление")) {
-            addView(btLang); addView(btTheme); addView(btFont); addView(btDim)
+            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
         section(L.t("Список каналов")) { addView(btSort); addView(btStart) }
@@ -1371,7 +1369,7 @@ class MainActivity : Activity() {
 
     private fun showCategoryMenu(name: String) {
         val items = arrayOf("↑ Переместить выше", "↓ Переместить ниже", "Скрыть группу", "Удалить группу")
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle("▣ $name · пользовательская")
             .setItems(items) { _, which ->
                 when (which) {
@@ -1578,7 +1576,7 @@ class MainActivity : Activity() {
         val names = categories.names()
         if (names.isEmpty()) { showCreateCategory(c); return }
         val checked = names.map { categories.contains(it, c.okey) }.toBooleanArray()
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Категории: ") + c.name)
             .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, _ -> categories.toggle(names[which], c.okey) }
             .setPositiveButton(L.t("Готово"), null)
@@ -1587,7 +1585,7 @@ class MainActivity : Activity() {
 
     private fun showCreateCategory(channel: Channel? = null) {
         val input = EditText(this).apply { hint = L.t("Название категории"); setSingleLine() }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(L.t("Новая категория"))
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Новая категория"))
             .setView(input).setPositiveButton(L.t("Создать")) { _, _ ->
                 val name = input.text.toString().trim()
                 if (!categories.create(name)) toast(L.t("Категория уже существует или имя пустое"))
@@ -1776,6 +1774,8 @@ class MainActivity : Activity() {
         btFont.text = fontLabel()
         btTheme.text = themeLabel()
         btLang.text = langLabel()
+        btGlass.text = glassLabel()
+        btTvos.text = tvosLabel()
         tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
         setAdvanced(pl.isEmpty())   // если плейлиста нет, сразу показываем поля для ручного ввода
         showSection(0, pl.isEmpty())   // нет плейлиста — раскрыт «Источник», иначе все вкладки свёрнуты
@@ -1817,6 +1817,30 @@ class MainActivity : Activity() {
     }
 
     private fun themeLabel() = L.f("Цветовая схема: {0}", L.t(Theme.current.name))
+
+    private fun glassLabel() =
+        if (Glass.on) L.t("Стеклянный интерфейс: вкл (полупрозрачные панели и блики)")
+        else L.t("Стеклянный интерфейс: выкл (сплошные тёмные панели)")
+
+    private fun tvosLabel() =
+        if (LiquidGlass.enabled) L.t("Анимации tvOS («жидкое стекло»): вкл")
+        else L.t("Анимации tvOS («жидкое стекло»): выкл")
+
+    /** Стекло включается/выключается при построении экрана — пересоздаём активность (список остаётся в [Session]). */
+    private fun toggleGlass() {
+        persistSetup()
+        prefs.edit().putBoolean("glass", !Glass.on).putBoolean("reopen", true).apply()
+        Session.keep = true
+        recreate()
+    }
+
+    /** Анимации tvOS подключаются при создании окна — пересоздаём активность (список остаётся в [Session]). */
+    private fun toggleTvos() {
+        persistSetup()
+        prefs.edit().putBoolean("tvos", !LiquidGlass.enabled).putBoolean("reopen", true).apply()
+        Session.keep = true
+        recreate()
+    }
 
     /**
      * Выбор цветовой схемы. Цвета задаются при построении интерфейса, поэтому экран пересоздаётся;
@@ -1934,7 +1958,7 @@ class MainActivity : Activity() {
 
     /* ---------- звуковые дорожки и субтитры ---------- */
     private fun showChoice(title: String, items: List<String>, checked: Int, pick: (Int) -> Unit) {
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(title)
             .setSingleChoiceItems(items.toTypedArray(), checked) { d, w -> d.dismiss(); pick(w) }
             .setNegativeButton(L.t("Закрыть"), null)
@@ -2044,7 +2068,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE); setHintTextColor(0xFF667780.toInt())
             setPadding(dp(24), dp(12), dp(24), dp(12))
         }
-        val d = android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        val d = android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Поиск канала"))
             .setView(et)
             .setPositiveButton(L.t("Найти")) { _, _ -> doSearch(et.text.toString()) }
@@ -2252,7 +2276,8 @@ class MainActivity : Activity() {
         card.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
         val overlay = FrameLayout(this).apply {
-            setBackgroundColor(0x66000000)   // слегка затемняем видео под карточкой
+            Backdrop.capture(this@MainActivity)
+            background = Backdrop.frostBg(resources, 0x66000000) ?: ColorDrawable(0x66000000)   // матовое стекло + лёгкая вуаль
             isFocusable = true
             addView(card, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply {
                 leftMargin = dp(40); rightMargin = dp(40)
@@ -2365,7 +2390,7 @@ class MainActivity : Activity() {
         srvList = lv()
         srvPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panelColor())
+            background = Glass.bg(panelColor())
             setPadding(dp(20), dp(20), dp(20), dp(20))
             visibility = View.GONE
             addView(TextView(this@MainActivity).apply { text = L.t("Выберите сервер"); textSize = 24f; setTextColor(Color.WHITE); setPadding(0, 0, 0, dp(10)) })
@@ -2552,7 +2577,7 @@ class MainActivity : Activity() {
         }
         // фокусируемый ScrollView: на пульте текст прокручивается стрелками
         val sv = ScrollView(this).apply { isFocusable = true; addView(col) }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(getString(R.string.app_name))
             .setView(sv)
             .setPositiveButton(L.t("Закрыть"), null)
@@ -2724,7 +2749,7 @@ class MainActivity : Activity() {
     private fun showInfo(title: String, msg: String) {
         // экран пересоздан (смена темы или языка): фоновые потоки старого экрана его окна не показывают
         if (isFinishing || isDestroyed || !isCurrent()) return
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(title).setMessage(msg).setPositiveButton("OK", null).show()
     }
 
@@ -2876,7 +2901,7 @@ class MainActivity : Activity() {
         }
         val pad = dp(20)
         val box = FrameLayout(this).apply { setPadding(pad, dp(8), pad, 0); addView(et, FrameLayout.LayoutParams(-1, -2)) }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Восстановить по ссылке"))
             .setMessage(L.t("Прямая ссылка на файл настроек (http или https)."))
             .setView(box)
@@ -2894,7 +2919,7 @@ class MainActivity : Activity() {
 
     private fun confirmRestore(m: Map<String, Any>) {
         if (isFinishing || isDestroyed) return
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Восстановить настройки?"))
             .setMessage(L.f("Параметров в файле: {0}. Текущие настройки (сервер, оформление, избранное, кнопки пульта…) будут заменены, экран перезапустится.", m.size))
             .setPositiveButton(L.t("Восстановить")) { _, _ -> applyRestore(m) }
@@ -3365,7 +3390,7 @@ class MainActivity : Activity() {
 
     private fun confirmExit() {
         if (exitDlg?.isShowing == true) return
-        exitDlg = android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        exitDlg = android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Выйти из программы?"))
             .setPositiveButton(L.t("Да")) { _, _ -> finish() }
             .setNegativeButton(L.t("Нет"), null)
@@ -3506,7 +3531,8 @@ class MainActivity : Activity() {
 
         // Отобразить диалог
         val overlay = FrameLayout(this).apply {
-            setBackgroundColor(0xDD000000.toInt())
+            Backdrop.capture(this@MainActivity)
+            background = Backdrop.frostBg(resources, 0xDD000000.toInt()) ?: ColorDrawable(0xDD000000.toInt())
             addView(dialog, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             setOnClickListener { /* предотвратить закрытие по клику мимо */ }
         }

@@ -1,4 +1,4 @@
-package app.iptv.tv
+﻿package app.iptv.tv
 
 import android.app.Activity
 import android.content.SharedPreferences
@@ -147,7 +147,7 @@ class UpdateFlow(
     private fun closeInstallDialog() { synchronized(updateLock) { installPending = false } }
 
     private fun ask(info: Updater.Info, mine: Long) {
-        android.app.AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+        android.app.AlertDialog.Builder(a, R.style.GlassDialog)
             .setTitle(L.f("Доступна версия {0}", info.code))
             .setMessage(L.f("Установлена: {0}. Скачать и установить обновление?", mine))
             .setPositiveButton(L.t("Обновить")) { _, _ -> download(info) }
