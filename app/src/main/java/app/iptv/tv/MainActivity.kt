@@ -163,6 +163,7 @@ class MainActivity : Activity() {
     private lateinit var btLang: Button
     private lateinit var btGlass: Button                       // переключатель стеклянного интерфейса
     private lateinit var btTvos: Button                        // переключатель анимаций tvOS («жидкое стекло»)
+    private lateinit var btFrost: Button                       // переключатель матового стекла поверх видео
     private var query = ""                                     // текст поиска каналов
     private val history = ArrayList<String>()                  // история просмотра: Channel.okey, свежие первыми
     private val resume = LinkedHashMap<String, Long>()         // позиции в архиве: «okey@начало» -> мс
@@ -370,7 +371,9 @@ class MainActivity : Activity() {
                 toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
             }
         })
-        pv = PlayerView(this)
+        // TextureView вместо SurfaceView, когда включено «Матовое стекло поверх видео»: из кадра делается размытие под панелями
+        Glass.frostVideo = Glass.on && prefs.getBoolean("frost", true)
+        pv = if (Glass.frostVideo) (layoutInflater.inflate(R.layout.player_view, root, false) as PlayerView) else PlayerView(this)
         pv.useController = false
         pv.isFocusable = false
         pv.player = player
@@ -464,11 +467,36 @@ class MainActivity : Activity() {
     /* ---------- интерфейс ---------- */
     private fun roundBg(c: Int): android.graphics.drawable.Drawable = Glass.bg(c, radiusDp = 16f)
 
+    /** Вуаль OSD-элементов поверх видео: темнее панелей, чтобы текст читался на яркой сцене. */
+    private fun osdVeil(): Int = (0x9E shl 24) or Theme.panel
+
+    /** Фон панели поверх видео: матовое стекло с размытым кадром (стекло включено) или сплошная подложка. */
+    private fun panelBg(v: View): android.graphics.drawable.Drawable =
+        if (Glass.on) Glass.frost(v, panelColor()) else ColorDrawable(panelColor())
+
+    /** Фон OSD-плашки поверх видео (инфобар, перемотка, номер канала, тост). */
+    private fun osdBg(v: View): android.graphics.drawable.Drawable =
+        if (Glass.on) Glass.frost(v, osdVeil()) else roundBg(Theme.hud)
+
+    /** Снимает кадр видео для матового стекла OSD. Без TextureView (настройка выключена) — ничего не делает. */
+    private fun frostFrame() {
+        if (!Glass.frostVideo || !::pv.isInitialized) return
+        val tv = findTextureView(pv) ?: return
+        Backdrop.frostFrom(tv)
+    }
+
+    /** Ищет TextureView внутри дерева вида (у PlayerView он внутри ContentFrameLayout). */
+    private fun findTextureView(v: View): android.view.TextureView? {
+        if (v is android.view.TextureView) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findTextureView(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
     private fun buildHud() {
         hudBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundBg(Theme.hud)
+            background = osdBg(this)
             setPadding(dp(28), dp(16), dp(28), dp(16))
             visibility = View.GONE
         }
@@ -513,7 +541,7 @@ class MainActivity : Activity() {
     private fun buildSeek() {
         seekBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundBg(Theme.hud)
+            background = osdBg(this)
             setPadding(dp(28), dp(16), dp(28), dp(16))
             visibility = View.GONE
         }
@@ -595,7 +623,7 @@ class MainActivity : Activity() {
     private fun buildToast() {
         toastTv = TextView(this).apply {
             textSize = 18f; setTextColor(Color.WHITE)
-            background = roundBg(Theme.toast)
+            background = if (Glass.on) Glass.frost(this, osdVeil()) else roundBg(Theme.toast)
             setPadding(dp(20), dp(10), dp(20), dp(10)); visibility = View.GONE
         }
         val lp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
@@ -603,7 +631,7 @@ class MainActivity : Activity() {
         root.addView(toastTv, lp)
         numTv = TextView(this).apply {
             textSize = 44f; setTextColor(Theme.accent)
-            background = roundBg(Theme.hud)
+            background = osdBg(this)
             setPadding(dp(28), dp(12), dp(28), dp(12)); visibility = View.GONE
         }
         val lpn = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
@@ -622,7 +650,7 @@ class MainActivity : Activity() {
     private fun panel(title: View, b: ListView, frac: Float, g: Int): LinearLayout {
         val p = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Glass.bg(panelColor())
+            background = panelBg(this)
             setPadding(dp(20), dp(20), dp(20), dp(20))
             visibility = View.GONE
         }
@@ -964,7 +992,7 @@ class MainActivity : Activity() {
         panelDim = v.coerceIn(DIM_MIN, 100)
         prefs.edit().putInt("dim", panelDim).apply()
         val c = panelColor()
-        for (p in listOf(chPanel, arPanel, srvPanel)) p.background = Glass.bg(c)
+        for (p in listOf(chPanel, arPanel, srvPanel)) p.background = panelBg(p)
         dimOverlay.setBackgroundColor(c)
         btDim.text = dimLabel()
     }
@@ -1204,6 +1232,9 @@ class MainActivity : Activity() {
         btTvos = small(tvButton(tvosLabel())).apply {
             setOnClickListener { toggleTvos() }
         }
+        btFrost = small(tvButton(frostLabel())).apply {
+            setOnClickListener { toggleFrost() }
+        }
 
         // ----- Группы каналов: нажатие — показать / скрыть -----
         groupsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1225,7 +1256,7 @@ class MainActivity : Activity() {
         section(L.t("Обновление")) { addView(btReload); addView(btUpd); addView(tvUpdStat); addView(tvStat) }
         section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh); addView(btSleepTimer) }
         section(L.t("Оформление")) {
-            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
+            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos); addView(btFrost)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
         section(L.t("Список каналов")) { addView(btSort); addView(btStart) }
@@ -1317,7 +1348,7 @@ class MainActivity : Activity() {
             addView(sectionsBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             addView(btClose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
-        setup = ScrollView(this).apply { setBackgroundColor(Theme.deep); visibility = View.GONE; addView(col) }
+        setup = ScrollView(this).apply { background = panelBg(this); visibility = View.GONE; addView(col) }
         root.addView(setup, FrameLayout.LayoutParams(-1, -1))
         setAdvanced(false)
     }
@@ -1387,6 +1418,7 @@ class MainActivity : Activity() {
     }
 
     private fun showPanel(p: View?) {
+        frostFrame()
         chPanel.visibility = View.GONE; arPanel.visibility = View.GONE; setup.visibility = View.GONE; srvPanel.visibility = View.GONE
         hudBox.visibility = View.GONE
         seekBox.visibility = View.GONE
@@ -1404,6 +1436,7 @@ class MainActivity : Activity() {
 
     private fun toast(t: String) {
         if (!isCurrent()) return   // сообщение от фонового потока уже заменённого экрана
+        frostFrame()
         toastTv.text = t; toastTv.visibility = View.VISIBLE
         ui.removeCallbacks(hideToast); ui.postDelayed(hideToast, 3000)
     }
@@ -1432,6 +1465,7 @@ class MainActivity : Activity() {
             hudLeft.text = leftLabel(p.e - t); hudLeft.visibility = View.VISIBLE
         } else if (a != null) updateHudProgress()
         else { hudBar.visibility = View.GONE; hudLeft.visibility = View.GONE }
+        frostFrame()
         hudBox.visibility = View.VISIBLE
         ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
         ui.removeCallbacks(seekTick)
@@ -1619,7 +1653,7 @@ class MainActivity : Activity() {
         arTitle.text = c.name
         Logos.load(arLogo, c.logo, true)
         arInfo.text = L.f("тип: {0}, дней: {1}", archType(c), if (c.days > 0) c.days else 7) + (if (c.days == 0 && c.ctype.isEmpty() && c.csrc.isEmpty()) L.t(", в плейлисте нет catchup") else "")
-        if (keepChannels) { setGroupsOpen(false); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE; fitArchPanel(); arPanel.visibility = View.VISIBLE }
+        if (keepChannels) { setGroupsOpen(false); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE; frostFrame(); fitArchPanel(); arPanel.visibility = View.VISIBLE }
         else { showPanel(arPanel); fitArchPanel() }
         renderProgs()
         progList.requestFocus()
@@ -1776,6 +1810,7 @@ class MainActivity : Activity() {
         btLang.text = langLabel()
         btGlass.text = glassLabel()
         btTvos.text = tvosLabel()
+        btFrost.text = frostLabel()
         tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
         setAdvanced(pl.isEmpty())   // если плейлиста нет, сразу показываем поля для ручного ввода
         showSection(0, pl.isEmpty())   // нет плейлиста — раскрыт «Источник», иначе все вкладки свёрнуты
@@ -1826,10 +1861,22 @@ class MainActivity : Activity() {
         if (LiquidGlass.enabled) L.t("Анимации tvOS («жидкое стекло»): вкл")
         else L.t("Анимации tvOS («жидкое стекло»): выкл")
 
+    private fun frostLabel() =
+        if (Glass.frostVideo) L.t("Матовое стекло поверх видео: вкл (кадр размывается под панелями)")
+        else L.t("Матовое стекло поверх видео: выкл")
+
     /** Стекло включается/выключается при построении экрана — пересоздаём активность (список остаётся в [Session]). */
     private fun toggleGlass() {
         persistSetup()
         prefs.edit().putBoolean("glass", !Glass.on).putBoolean("reopen", true).apply()
+        Session.keep = true
+        recreate()
+    }
+
+    /** Матовое стекло поверх видео требует TextureView — пересоздаём активность вместе с плеером. */
+    private fun toggleFrost() {
+        persistSetup()
+        prefs.edit().putBoolean("frost", !Glass.frostVideo).putBoolean("reopen", true).apply()
         Session.keep = true
         recreate()
     }
@@ -2093,6 +2140,7 @@ class MainActivity : Activity() {
         if (numBuf.length >= 4) numBuf.setLength(0)
         numBuf.append(d)
         numTv.text = numBuf.toString(); numTv.visibility = View.VISIBLE
+        frostFrame()
         ui.removeCallbacks(numRun); ui.postDelayed(numRun, 1800)
     }
 
@@ -2390,7 +2438,7 @@ class MainActivity : Activity() {
         srvList = lv()
         srvPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Glass.bg(panelColor())
+            background = panelBg(this)
             setPadding(dp(20), dp(20), dp(20), dp(20))
             visibility = View.GONE
             addView(TextView(this@MainActivity).apply { text = L.t("Выберите сервер"); textSize = 24f; setTextColor(Color.WHITE); setPadding(0, 0, 0, dp(10)) })

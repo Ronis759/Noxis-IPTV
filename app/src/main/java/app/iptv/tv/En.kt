@@ -117,6 +117,8 @@ object En {
         "Стеклянный интерфейс: выкл (сплошные тёмные панели)" to "Glass UI: off (solid dark panels)",
         "Анимации tvOS («жидкое стекло»): вкл" to "tvOS animations (“liquid glass”): on",
         "Анимации tvOS («жидкое стекло»): выкл" to "tvOS animations (“liquid glass”): off",
+        "Матовое стекло поверх видео: вкл (кадр размывается под панелями)" to "Frosted glass over video: on (frame blurred behind panels)",
+        "Матовое стекло поверх видео: выкл" to "Frosted glass over video: off",
         "Выберите сервер или впишите ссылку на плейлист" to "Choose a server or enter a playlist link",
         "Обновление программы: " to "Guide update: ",
         "⇧ Установить обновление (сборка {0})" to "⇧ Install update (build {0})",
