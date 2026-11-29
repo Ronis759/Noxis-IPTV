@@ -133,6 +133,7 @@ class MainActivity : Activity() {
     private val keyBtnsLong = ArrayList<Button>()   // кнопки «Долгое нажатие» в разделе «Кнопки пульта»
     private val keyBtns = ArrayList<Button>()   // кнопки раздела «Кнопки пульта» (подписи обновляются при сбросе)
     private var srvBackToSetup = false   // панель серверов открыта из настроек (Назад вернёт туда)
+    private var appDlg: View? = null     // собственное окно источников: системные AlertDialog не везде берут фокус с пульта
     private lateinit var hudLogo: ImageView
     private lateinit var seekBox: LinearLayout
     private lateinit var seekBar: ProgressBar
@@ -2546,6 +2547,53 @@ class MainActivity : Activity() {
         pickFile()
     }
 
+    /* ---------- собственные окна (источники) ---------- */
+
+    /**
+     * Системные AlertDialog на некоторых приставках открываются без фокуса и не реагируют на пульт,
+     * поэтому все окна выбора источника рисуются внутри окна приложения — как окно таймера сна.
+     * [content] — содержимое карточки; [contentHdp] — высота содержимого в dp (0 — по содержимому);
+     * [focusContent] — фокус в начало содержимого, а не на первую кнопку; [buttons] — подписи и действия кнопок внизу.
+     */
+    private fun showOverlayDialog(title: String, content: View, contentHdp: Int = 0, focusContent: Boolean = false,
+                                  vararg buttons: Pair<String, () -> Unit>) {
+        closeAppDlg()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+            background = Glass.bg(Theme.deep, radiusDp = 14f)
+            addView(TextView(this@MainActivity).apply {
+                text = title; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+            addView(content, LinearLayout.LayoutParams(-1, if (contentHdp > 0) dp(contentHdp) else -2))
+        }
+        var firstBtn: Button? = null
+        for ((label, act) in buttons) {
+            val b = tvButton(label).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { act() }
+            }
+            card.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            if (firstBtn == null) firstBtn = b
+        }
+        val overlay = FrameLayout(this).apply {
+            Backdrop.capture(this@MainActivity)
+            background = Backdrop.frostBg(resources, 0xDD000000.toInt()) ?: ColorDrawable(0xDD000000.toInt())
+            val w = Math.min(dp(520), resources.displayMetrics.widthPixels - dp(32))
+            addView(card, FrameLayout.LayoutParams(w, -2, Gravity.CENTER))
+            setOnClickListener { }   // клик мимо карточки ничего не закрывает
+        }
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        appDlg = overlay
+        if (focusContent) content.requestFocus() else firstBtn?.requestFocus()
+    }
+
+    /** Закрыть собственное окно источников. */
+    private fun closeAppDlg() {
+        val o = appDlg
+        if (o != null) { appDlg = null; root.removeView(o) }
+    }
+
     /** «Ссылка на плейлист»: до 10 ссылок в одном окне. */
     private fun showUrlsDialog() {
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2553,8 +2601,7 @@ class MainActivity : Activity() {
         val add = tvButton(L.t("＋ Добавить ещё"))
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(scroll, LinearLayout.LayoutParams(-1, dp(260)))
+            addView(scroll, LinearLayout.LayoutParams(-1, dp(240)))
             addView(add, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
         val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
@@ -2575,43 +2622,40 @@ class MainActivity : Activity() {
         refresh = { add.visibility = if (rows.childCount >= maxUrls) View.GONE else View.VISIBLE }
         selectedList().filter { it !in localKeys }.ifEmpty { listOf("") }.take(maxUrls).forEach { addRow(it) }
         add.setOnClickListener { if (rows.childCount < maxUrls) addRow("") }
-        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
-            .setTitle(L.t("Ссылки на плейлисты (до 10)"))
-            .setView(box)
-            .setNegativeButton(L.t("Отмена"), null)
-            .setPositiveButton(L.t("Сохранить и загрузить")) { _, _ ->
+        showOverlayDialog(L.t("Ссылки на плейлисты (до 10)"), box, 0, true,
+            L.t("Отмена") to { closeAppDlg() },
+            L.t("Сохранить и загрузить") to {
                 val urls = (0 until rows.childCount).mapNotNull { i ->
                     ((rows.getChildAt(i) as LinearLayout).getChildAt(0) as EditText).text.toString().trim()
                 }.filter { it.isNotEmpty() }.distinct()
-                if (urls.isEmpty() && localKeys.isEmpty()) { toast(L.t("Введите ссылку на плейлист")); return@setPositiveButton }
-                val known = savedPlaylists().map { it.pl }.toHashSet()
-                urls.forEach { if (it !in known) savePlaylist(Iptv.hostOf(it), it, "") }
-                setSelected(urls + localKeys)
-                closePanels()
-                loadAll(false)
-            }.show()
+                if (urls.isEmpty() && localKeys.isEmpty()) {
+                    toast(L.t("Введите ссылку на плейлист"))
+                } else {
+                    val known = savedPlaylists().map { it.pl }.toHashSet()
+                    urls.forEach { if (it !in known) savePlaylist(Iptv.hostOf(it), it, "") }
+                    closeAppDlg()
+                    setSelected(urls + localKeys)
+                    closePanels()
+                    loadAll(false)
+                }
+            })
     }
 
     /** «Выбрать из списка серверов»: открыть файл или посмотреть сохранённые серверы. */
     private fun showServersDialog() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(4), dp(20), 0)
             addView(TextView(this@MainActivity).apply {
                 text = L.t("Файл: по строке «Название | ссылка | адрес программы». Подходит server_IPTV.txt и старый servers.txt.")
                 textSize = 14f
                 setTextColor(Theme.gray)
                 setPadding(dp(2), 0, dp(2), dp(6))
             })
-            addView(tvButton(L.t("Открыть server_IPTV.txt")))
-            addView(tvButton(L.t("Сохранённые серверы")))
-            addView(tvButton(L.t("Закрыть")))
         }
-        val d = android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Список серверов")).setView(box).create()
-        val acts = listOf<() -> Unit>({ d.dismiss(); pickServerFile() }, { d.dismiss(); openServers() }, { d.dismiss() })
-        for (i in acts.indices) (box.getChildAt(i + 1) as Button).setOnClickListener { acts[i]() }
-        d.show()
-        box.getChildAt(1).requestFocus()
+        showOverlayDialog(L.t("Список серверов"), box, 0, false,
+            L.t("Открыть server_IPTV.txt") to { pickServerFile() },
+            L.t("Сохранённые серверы") to { openServers() },
+            L.t("Закрыть") to { closeAppDlg() })
     }
 
     /** Системный выбор файла со списком серверов. */
@@ -2716,66 +2760,49 @@ class MainActivity : Activity() {
             rows.add(b); box.addView(b)
         }
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        val load = tvButton(L.t("Загрузить"))
-        val cancel = tvButton(L.t("Отмена"))
-        val del = tvButton(L.t("Удалить плейлист…"))
         val hasSaved = savedPlaylists().isNotEmpty()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(scroll, LinearLayout.LayoutParams(-1, dp(if (hasSaved) 260 else 320)))
-            addView(load)
-            if (hasSaved) addView(del)
-            addView(cancel)
-        }
-        val d = android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Выберите плейлисты")).setView(root).create()
-        load.setOnClickListener {
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        actions.add(L.t("Загрузить") to {
             val sel = l.filterIndexed { i, _ -> chosen[i] }
-            d.dismiss()
             if (sel.isNotEmpty()) {
                 if (sel.size > MAX_SOURCES) toast(L.t("Можно добавить не больше 10 источников"))
+                closeAppDlg()
                 setSelected(sel.map { it.pl })
                 closePanels()
                 loadAll(false, announce = false)
             }
-        }
-        cancel.setOnClickListener { d.dismiss() }
-        del.setOnClickListener { d.dismiss(); showDeletePlaylistChooser() }
-        d.show()
-        rows.firstOrNull()?.requestFocus()
+        })
+        if (hasSaved) actions.add(L.t("Удалить плейлист…") to { showDeletePlaylistChooser() })
+        actions.add(L.t("Отмена") to { closeAppDlg() })
+        showOverlayDialog(L.t("Выберите плейлисты"), scroll, if (hasSaved) 260 else 320, false, *actions.toTypedArray())
     }
 
     /** Удаление сохранённых ссылок на плейлисты. Записи из файлов серверов не трогаем. */
     private fun showDeletePlaylistChooser() {
         val l = savedPlaylists()
         if (l.isEmpty()) { toast(L.t("Сохранённых ссылок нет")); return }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(6), dp(20), 0) }
-        val rows = ArrayList<Button>()
-        lateinit var dlg: android.app.AlertDialog
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (s in l) {
-            val b = tvButton(s.name + "   ·   " + Iptv.hostOf(s.pl))
-            b.setOnClickListener { dlg.dismiss(); confirmDeletePlaylist(s) }
-            rows.add(b); box.addView(b)
+            val b = tvButton(s.name + "   ·   " + Iptv.hostOf(s.pl)).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener { confirmDeletePlaylist(s) }
+            }
+            box.addView(b)
         }
-        val back = tvButton(L.t("Назад"))
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(scroll, LinearLayout.LayoutParams(-1, dp(320)))
-            addView(back)
-        }
-        dlg = android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Удалить плейлист")).setView(root).create()
-        back.setOnClickListener { dlg.dismiss(); openServers() }
-        dlg.show()
-        rows.firstOrNull()?.requestFocus()
+        showOverlayDialog(L.t("Удалить плейлист"), scroll, 320, false, L.t("Назад") to { openServers() })
     }
 
     private fun confirmDeletePlaylist(s: Server) {
-        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
-            .setTitle(L.t("Удалить плейлист?"))
-            .setMessage(L.f("Плейлист «{0}» будет удалён из сохранённых. Если он подключён, каналы этого источника исчезнут.", s.name))
-            .setNegativeButton(L.t("Отмена"), null)
-            .setPositiveButton(L.t("Удалить")) { _, _ -> deletePlaylist(s) }
-            .show()
+        val msg = TextView(this).apply {
+            text = L.f("Плейлист «{0}» будет удалён из сохранённых. Если он подключён, каналы этого источника исчезнут.", s.name)
+            textSize = 15f
+            setTextColor(Theme.gray)
+            setPadding(dp(2), 0, dp(2), dp(4))
+        }
+        showOverlayDialog(L.t("Удалить плейлист?"), msg, 0, false,
+            L.t("Отмена") to { closeAppDlg() },
+            L.t("Удалить") to { closeAppDlg(); deletePlaylist(s) })
     }
 
     /** Убирает ссылку из saved_playlists, её кэш и (если подключён) из источников. */
@@ -3335,6 +3362,14 @@ class MainActivity : Activity() {
         if (sleepTimerDlg != null) {
             if (k == KeyEvent.KEYCODE_BACK) {
                 if (e.action == KeyEvent.ACTION_UP) closeDialog()
+                return true
+            }
+            return super.dispatchKeyEvent(e)
+        }
+        // собственное окно источников: «Назад» закрывает его, остальные кнопки работают внутри
+        if (appDlg != null) {
+            if (k == KeyEvent.KEYCODE_BACK) {
+                if (e.action == KeyEvent.ACTION_UP) closeAppDlg()
                 return true
             }
             return super.dispatchKeyEvent(e)
