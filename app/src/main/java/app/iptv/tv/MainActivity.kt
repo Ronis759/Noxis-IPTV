@@ -212,6 +212,7 @@ class MainActivity : Activity() {
     private var arcIdx = 0
     private var guide: Channel? = null   // канал, чья телепрограмма открыта в панели архива
     private lateinit var btStart: Button
+    private lateinit var btOpenMode: Button   // что показывать при открытии списка: каналы или группы
     private lateinit var btZap: Button
     private lateinit var btOk: Button
     // долгое нажатие: кнопка с назначенным долгим действием ждёт отпускания (короткое действие) или 0,5 с (долгое)
@@ -1196,6 +1197,12 @@ class MainActivity : Activity() {
                 text = startLabel()
             }
         }
+        btOpenMode = small(tvButton("")).apply {
+            setOnClickListener {
+                prefs.edit().putString("openmode", if (openMode() == "groups") "chan" else "groups").apply()
+                text = openModeLabel()
+            }
+        }
 
         // ----- Оформление: всё применяется сразу, перезагрузки нет -----
         btTheme = small(tvButton("")).apply { setOnClickListener { chooseTheme() } }
@@ -1274,7 +1281,7 @@ class MainActivity : Activity() {
             addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos); addView(btFrost)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
-        section(L.t("Список каналов")) { addView(btSort); addView(btStart) }
+        section(L.t("Список каналов")) { addView(btSort); addView(btStart); addView(btOpenMode) }
         section(L.t("Группы каналов")) { addView(tvGroupsInfo); addView(btShowAllGroups); addView(groupsBox) }
         // ----- Кнопки пульта: OK / ► — следующее действие, ◄ — предыдущее -----
         val keyInfo = TextView(this).apply {
@@ -1497,14 +1504,22 @@ class MainActivity : Activity() {
     /* ---------- панели ---------- */
     private fun openChans() {
         ad(grpList).active = grp
-        ad(grpList).set(groupRows())
+        val rows = groupRows()
+        ad(grpList).set(rows)
         renderChans()
         showPanel(chPanel)
-        setGroupsOpen(false)   // группы свёрнуты: разворачиваются значком ☰
         setRailHint(null)
+        if (openMode() == "groups") {
+            // сразу панель групп и категорий: выбрали группу — показываются её каналы
+            setGroupsOpen(true)
+            grpList.setSelection(rows.indexOfFirst { it.key == grp }.coerceAtLeast(0))
+            grpList.requestFocus()
+        } else {
+            setGroupsOpen(false)   // группы свёрнуты: разворачиваются значком ☰
+            chList.setSelection(shown.indexOfFirst { it === cur }.coerceAtLeast(0))
+            chList.requestFocus()
+        }
         refreshRail()
-        chList.setSelection(shown.indexOfFirst { it === cur }.coerceAtLeast(0))
-        chList.requestFocus()
         updates.check(false)   // не чаще раза в 6 часов; найденное обновление покажет значок в левой полосе
     }
 
@@ -1559,6 +1574,11 @@ class MainActivity : Activity() {
         "last" -> L.t("последнюю группу")
         else -> L.t("★ Избранное")
     }
+
+    /** Что показывать при открытии списка каналов: «chan» — каналы (как раньше), «groups» — панель групп и категорий. */
+    private fun openMode() = prefs.getString("openmode", "chan") ?: "chan"
+
+    private fun openModeLabel() = L.t("При открытии списка: ") + if (openMode() == "groups") L.t("группы") else L.t("каналы")
 
     private fun saveOrder() = prefs.edit().putString("order", customOrder.joinToString("\n")).apply()
 
@@ -1829,6 +1849,7 @@ class MainActivity : Activity() {
         btType.text = typeLabel()
         btSort.text = L.f("Порядок каналов: {0}", L.t(sortNames[sortMode].orEmpty()))
         btStart.text = startLabel()
+        btOpenMode.text = openModeLabel()
         btZap.text = zapLabel()
         btOk.text = okLabel()
         btDim.text = dimLabel()
