@@ -736,7 +736,22 @@ class MainActivity : Activity() {
     @Suppress("UNUSED_PARAMETER")
     private fun focusBg(normal: Int, stroke: Int, fill: Int): android.graphics.drawable.Drawable = Glass.bg(normal, fill, 12f)
 
-    /** Кнопка для ТВ: стекло, в фокусе — акцентное со светлой кромкой и тёмным текстом. */
+    /**
+     * Цвет текста в фокусе. При включённых «Анимациях tvOS» поверх кнопки лежит тёмная пластина:
+     * она затемняет акцентную заливку, поэтому текст остаётся белым — иначе тёмное на потемневшем не читается.
+     * Без пластины (tvOS выключен) — тёмный текст на яркой акцентной кнопке, как раньше.
+     */
+    private fun focusInk(): Int = if (LiquidGlass.enabled) Color.WHITE else Theme.onAccent
+
+    /**
+     * Заливка кнопки в фокусе. При включённых «Анимациях tvOS» выделяет сама стеклянная пластина,
+     * поэтому фон остаётся тёмным стеклом — на нём белый текст читается. Без пластины — яркий акцент
+     * с тёмным текстом (как в оформлении без tvOS).
+     */
+    private fun focusFill(): Int =
+        if (LiquidGlass.enabled) Glass.overWhite(Theme.btn, 0x34) else Theme.accent
+
+    /** Кнопка для ТВ: стекло; в фокусе — стеклянная пластина (tvOS) или акцентная заливка. */
     private fun tvButton(t: String): Button = Button(this).apply {
         text = t; textSize = 18f; isAllCaps = false
         stateListAnimator = null
@@ -745,9 +760,9 @@ class MainActivity : Activity() {
         setPadding(dp(18), dp(8), dp(18), dp(8))
         setTextColor(ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
-            intArrayOf(Theme.onAccent, Theme.onAccent, Color.WHITE)))
-        // стекло: обычное — тёмное с тонкой кромкой, в фокусе — акцентное со светлой кромкой
-        background = Glass.bg(Theme.btn, Theme.accent, 8f)
+            intArrayOf(focusInk(), focusInk(), Color.WHITE)))
+        // стекло: обычное — тёмное с тонкой кромкой, в фокусе — светлая кромка (пластина tvOS) или акцент
+        background = Glass.bg(Theme.btn, focusFill(), 8f)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
     }
 
@@ -909,9 +924,9 @@ class MainActivity : Activity() {
             active -> Glass.overWhite(Theme.card, 0x30)
             else -> Theme.btn
         }
-        v.background = Glass.bg(normal, Theme.accent, 12f)
+        v.background = Glass.bg(normal, focusFill(), 12f)
         val idle = if (special) Theme.onAccent else if (active) Theme.accent else Color.WHITE
-        v.setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(Theme.onAccent, idle)))
+        v.setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focusInk(), idle)))
     }
 
     /** Ширина панели (список каналов и архив) — постоянная половина экрана. */
@@ -1360,7 +1375,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(4), dp(12), dp(4))
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             if (hidden) setTextColor(ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(Theme.onAccent, Theme.gray)))
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focusInk(), Theme.gray)))
         }
 
     /** Перерисовывает карточку «Группы каналов» в настройках; [focusIdx] — плитка, на которую вернуть фокус. */
@@ -3570,7 +3585,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setTextColor(ColorStateList(
                     arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                    intArrayOf(Theme.onAccent, Theme.gray)
+                    intArrayOf(focusInk(), Theme.gray)
                 ))
                 setOnClickListener {
                     sleepTimer.cancel()
