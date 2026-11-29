@@ -36,8 +36,16 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
         /** Самый большой отскок в пикселях: дальний перелёт не должен проскакивать слишком сильно. */
         private const val MAX_BOUNCE = 36f
 
-        private const val RIM = 0xCCFFFFFF.toInt()
-        private const val GLOW_ALPHA = 0x30
+        private const val RIM = 0xD9FFFFFF.toInt()
+        private const val GLOW_ALPHA = 0x28
+        /**
+         * Пластина тёмная, а не светлая: светлая «вуаль» выбеливала фон под текстом и текст терялся
+         * (особенно тёмный текст на акцентной кнопке). Тёмное стекло приглушает и фон, и текст
+         * одинаково, поэтому контраст сохраняется на любом кадре видео.
+         */
+        private const val PLATE_TOP = 0x6605080B
+        private const val PLATE_BOTTOM = 0x2E05080B
+        private const val SHINE_TOP = 0x1FFFFFFF
         private const val GLOW_RINGS = 12
         private const val FADE_IN = 150L
         private const val FADE_OUT = 130L
@@ -250,8 +258,8 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0x3DFFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP)
-        shine.shader = LinearGradient(0f, 0f, 0f, h * 0.45f, 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), PLATE_TOP, PLATE_BOTTOM, Shader.TileMode.CLAMP)
+        shine.shader = LinearGradient(0f, 0f, 0f, h * 0.45f, SHINE_TOP, 0x00FFFFFF, Shader.TileMode.CLAMP)
     }
 
     override fun onDraw(c: Canvas) {

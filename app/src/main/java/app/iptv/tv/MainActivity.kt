@@ -1419,10 +1419,17 @@ class MainActivity : Activity() {
 
     private fun showPanel(p: View?) {
         frostFrame()
+        val wasVisible = p != null && p.visibility == View.VISIBLE
         chPanel.visibility = View.GONE; arPanel.visibility = View.GONE; setup.visibility = View.GONE; srvPanel.visibility = View.GONE
         hudBox.visibility = View.GONE
         seekBox.visibility = View.GONE
         p?.visibility = View.VISIBLE
+        // пружина: панель выезжает от своего края (список каналов — слева, архив — справа, остальные — снизу)
+        if (p != null && !wasVisible) when (p) {
+            chPanel -> SpringAnim.appear(p, SpringAnim.LEFT)
+            arPanel -> SpringAnim.appear(p, SpringAnim.RIGHT)
+            else -> SpringAnim.appear(p, SpringAnim.CENTER)
+        }
         // кружок буферизации не висит поверх панели; после её закрытия вернётся, если поток всё ещё думает
         if (::bufView.isInitialized) {
             ui.removeCallbacks(showBuf)
@@ -1653,7 +1660,12 @@ class MainActivity : Activity() {
         arTitle.text = c.name
         Logos.load(arLogo, c.logo, true)
         arInfo.text = L.f("тип: {0}, дней: {1}", archType(c), if (c.days > 0) c.days else 7) + (if (c.days == 0 && c.ctype.isEmpty() && c.csrc.isEmpty()) L.t(", в плейлисте нет catchup") else "")
-        if (keepChannels) { setGroupsOpen(false); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE; frostFrame(); fitArchPanel(); arPanel.visibility = View.VISIBLE }
+        if (keepChannels) {
+            setGroupsOpen(false); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE; frostFrame(); fitArchPanel()
+            val wasVisible = arPanel.visibility == View.VISIBLE
+            arPanel.visibility = View.VISIBLE
+            if (!wasVisible) SpringAnim.appear(arPanel, SpringAnim.RIGHT)
+        }
         else { showPanel(arPanel); fitArchPanel() }
         renderProgs()
         progList.requestFocus()
