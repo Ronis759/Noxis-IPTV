@@ -2575,7 +2575,7 @@ class MainActivity : Activity() {
         refresh = { add.visibility = if (rows.childCount >= maxUrls) View.GONE else View.VISIBLE }
         selectedList().filter { it !in localKeys }.ifEmpty { listOf("") }.take(maxUrls).forEach { addRow(it) }
         add.setOnClickListener { if (rows.childCount < maxUrls) addRow("") }
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Ссылки на плейлисты (до 10)"))
             .setView(box)
             .setNegativeButton(L.t("Отмена"), null)
@@ -2607,7 +2607,7 @@ class MainActivity : Activity() {
             addView(tvButton(L.t("Сохранённые серверы")))
             addView(tvButton(L.t("Закрыть")))
         }
-        val d = android.app.AlertDialog.Builder(this).setTitle(L.t("Список серверов")).setView(box).create()
+        val d = android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Список серверов")).setView(box).create()
         val acts = listOf<() -> Unit>({ d.dismiss(); pickServerFile() }, { d.dismiss(); openServers() }, { d.dismiss() })
         for (i in acts.indices) (box.getChildAt(i + 1) as Button).setOnClickListener { acts[i]() }
         d.show()
@@ -2727,7 +2727,7 @@ class MainActivity : Activity() {
             if (hasSaved) addView(del)
             addView(cancel)
         }
-        val d = android.app.AlertDialog.Builder(this).setTitle(L.t("Выберите плейлисты")).setView(root).create()
+        val d = android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Выберите плейлисты")).setView(root).create()
         load.setOnClickListener {
             val sel = l.filterIndexed { i, _ -> chosen[i] }
             d.dismiss()
@@ -2763,14 +2763,14 @@ class MainActivity : Activity() {
             addView(scroll, LinearLayout.LayoutParams(-1, dp(320)))
             addView(back)
         }
-        dlg = android.app.AlertDialog.Builder(this).setTitle(L.t("Удалить плейлист")).setView(root).create()
+        dlg = android.app.AlertDialog.Builder(this, R.style.GlassDialog).setTitle(L.t("Удалить плейлист")).setView(root).create()
         back.setOnClickListener { dlg.dismiss(); openServers() }
         dlg.show()
         rows.firstOrNull()?.requestFocus()
     }
 
     private fun confirmDeletePlaylist(s: Server) {
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(L.t("Удалить плейлист?"))
             .setMessage(L.f("Плейлист «{0}» будет удалён из сохранённых. Если он подключён, каналы этого источника исчезнут.", s.name))
             .setNegativeButton(L.t("Отмена"), null)
