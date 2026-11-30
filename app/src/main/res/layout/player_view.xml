@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Плеер с TextureView: из него берётся кадр для «матового стекла» OSD и панелей.
-     SurfaceView кадра не отдаёт, поэтому включается настройкой «Матовое стекло поверх видео». -->
+     SurfaceView кадра не отдаёт, поэтому используется при включённом стеклянном интерфейсе. -->
 <androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"

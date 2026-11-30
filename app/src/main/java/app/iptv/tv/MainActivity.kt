@@ -166,7 +166,6 @@ class MainActivity : Activity() {
     private lateinit var btLang: Button
     private lateinit var btGlass: Button                       // переключатель стеклянного интерфейса
     private lateinit var btTvos: Button                        // переключатель анимаций tvOS («жидкое стекло»)
-    private lateinit var btFrost: Button                       // переключатель матового стекла поверх видео
     private var query = ""                                     // текст поиска каналов
     private val history = ArrayList<String>()                  // история просмотра: Channel.okey, свежие первыми
     private val resume = LinkedHashMap<String, Long>()         // позиции в архиве: «okey@начало» -> мс
@@ -375,8 +374,8 @@ class MainActivity : Activity() {
                 toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
             }
         })
-        // TextureView вместо SurfaceView, когда включено «Матовое стекло поверх видео»: из кадра делается размытие под панелями
-        Glass.frostVideo = Glass.on && prefs.getBoolean("frost", true)
+        // TextureView вместо SurfaceView: из кадра делается размытие под панелями — всегда при включённом стекле
+        Glass.frostVideo = Glass.on
         pv = if (Glass.frostVideo) (layoutInflater.inflate(R.layout.player_view, root, false) as PlayerView) else PlayerView(this)
         pv.useController = false
         pv.isFocusable = false
@@ -1257,9 +1256,6 @@ class MainActivity : Activity() {
         btTvos = small(tvButton(tvosLabel())).apply {
             setOnClickListener { toggleTvos() }
         }
-        btFrost = small(tvButton(frostLabel())).apply {
-            setOnClickListener { toggleFrost() }
-        }
 
         // ----- Группы каналов: нажатие — показать / скрыть -----
         groupsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1281,7 +1277,7 @@ class MainActivity : Activity() {
         section(L.t("Обновление")) { addView(btReload); addView(btUpd); addView(tvUpdStat); addView(tvStat) }
         section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh); addView(btSleepTimer) }
         section(L.t("Оформление")) {
-            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos); addView(btFrost)
+            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
         section(L.t("Список каналов")) { addView(btSort); addView(btStart); addView(btOpenMode) }
@@ -1861,7 +1857,6 @@ class MainActivity : Activity() {
         btLang.text = langLabel()
         btGlass.text = glassLabel()
         btTvos.text = tvosLabel()
-        btFrost.text = frostLabel()
         tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
         setAdvanced(pl.isEmpty())   // если плейлиста нет, сразу показываем поля для ручного ввода
         showSection(0, pl.isEmpty())   // нет плейлиста — раскрыт «Источник», иначе все вкладки свёрнуты
@@ -1912,22 +1907,10 @@ class MainActivity : Activity() {
         if (LiquidGlass.enabled) L.t("Анимации tvOS («жидкое стекло»): вкл")
         else L.t("Анимации tvOS («жидкое стекло»): выкл")
 
-    private fun frostLabel() =
-        if (Glass.frostVideo) L.t("Матовое стекло поверх видео: вкл (кадр размывается под панелями)")
-        else L.t("Матовое стекло поверх видео: выкл")
-
     /** Стекло включается/выключается при построении экрана — пересоздаём активность (список остаётся в [Session]). */
     private fun toggleGlass() {
         persistSetup()
         prefs.edit().putBoolean("glass", !Glass.on).putBoolean("reopen", true).apply()
-        Session.keep = true
-        recreate()
-    }
-
-    /** Матовое стекло поверх видео требует TextureView — пересоздаём активность вместе с плеером. */
-    private fun toggleFrost() {
-        persistSetup()
-        prefs.edit().putBoolean("frost", !Glass.frostVideo).putBoolean("reopen", true).apply()
         Session.keep = true
         recreate()
     }
