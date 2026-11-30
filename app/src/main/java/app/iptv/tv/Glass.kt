@@ -43,15 +43,17 @@ object Glass {
     /**
      * Стекло с состояниями: обычное и в фокусе/нажатии.
      * [normal]/[focused] — заливка (цвет темы с нужной прозрачностью), [radiusDp] — скругление.
+     * Порядок addState важен: Android берёт первое подходящее состояние, а пустой набор «обычное»
+     * подходит всегда — поэтому он последним. Фокус и нажатие заданы отдельными наборами:
+     * «фокус И нажатие» требует совпадения всех флагов сразу и по одному из них не срабатывает.
      */
     fun bg(normal: Int, focused: Int = overWhite(normal, FOCUS_BLEND), radiusDp: Float = 16f): Drawable {
-        if (!on) return StateListDrawable().apply {
-            addState(intArrayOf(), fill(normal, radiusDp))
-            addState(intArrayOf(android.R.attr.state_focused, android.R.attr.state_pressed), fill(focused, radiusDp))
-        }
+        val base = if (on) shape(normal, radiusDp, RIM) else fill(normal, radiusDp)
+        val hot = if (on) shape(focused, radiusDp, RIM_FOCUS) else fill(focused, radiusDp)
         return StateListDrawable().apply {
-            addState(intArrayOf(), shape(normal, radiusDp, RIM))
-            addState(intArrayOf(android.R.attr.state_focused, android.R.attr.state_pressed), shape(focused, radiusDp, RIM_FOCUS))
+            addState(intArrayOf(android.R.attr.state_focused), hot)
+            addState(intArrayOf(android.R.attr.state_pressed), hot)
+            addState(intArrayOf(), base)
         }
     }
 
