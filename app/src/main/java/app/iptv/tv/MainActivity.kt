@@ -1,4 +1,4 @@
-﻿package app.iptv.tv
+package app.iptv.tv
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -134,6 +134,8 @@ class MainActivity : Activity() {
     private val keyBtns = ArrayList<Button>()   // кнопки раздела «Кнопки пульта» (подписи обновляются при сбросе)
     private var srvBackToSetup = false   // панель серверов открыта из настроек (Назад вернёт туда)
     private var appDlg: View? = null     // собственное окно источников: системные AlertDialog не везде берут фокус с пульта
+    /** Пункты окна источников по порядку (строки списка, затем кнопки): фокус ходит только по ним, не уходит в меню под окном. */
+    private val appDlgItems = ArrayList<View>()
     private lateinit var hudLogo: ImageView
     private lateinit var seekBox: LinearLayout
     private lateinit var seekBar: ProgressBar
@@ -2558,6 +2560,13 @@ class MainActivity : Activity() {
     private fun showOverlayDialog(title: String, content: View, contentHdp: Int = 0, focusContent: Boolean = false,
                                   vararg buttons: Pair<String, () -> Unit>) {
         closeAppDlg()
+        // Высота содержимого ограничена экраном: заголовок, отступы и кнопки внизу тоже занимают место.
+        // Без ограничения на невысоких экранах нижние кнопки сплющиваются или уходят за край.
+        val dm = resources.displayMetrics
+        val screenDp = dm.heightPixels / dm.density
+        val reserveDp = 84 + buttons.size * 58   // заголовок с отступами + каждая кнопка (52 dp) с зазором (6 dp)
+        val maxContentDp = (screenDp - reserveDp).toInt().coerceAtLeast(120)
+        val contentH = if (contentHdp > 0) contentHdp.coerceAtMost(maxContentDp) else 0
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(16), dp(24), dp(16))
@@ -2565,8 +2574,17 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 text = title; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-            addView(content, LinearLayout.LayoutParams(-1, if (contentHdp > 0) dp(contentHdp) else -2))
+            addView(content, LinearLayout.LayoutParams(-1, if (contentH > 0) dp(contentH) else -2))
         }
+        // порядок обхода пультом: пункты содержимого сверху вниз, затем кнопки внизу окна.
+        // Обычный поиск фокуса находит кнопки меню, оставшиеся под окном, поэтому ↑/↓ ведём сами.
+        val nav = ArrayList<View>()
+        fun collect(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i))
+            if (v.isFocusable && v !is ScrollView) nav.add(v)
+        }
+        collect(content)
         var firstBtn: Button? = null
         for ((label, act) in buttons) {
             val b = tvButton(label).apply {
@@ -2574,6 +2592,7 @@ class MainActivity : Activity() {
                 setOnClickListener { act() }
             }
             card.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            nav.add(b)
             if (firstBtn == null) firstBtn = b
         }
         val overlay = FrameLayout(this).apply {
@@ -2585,28 +2604,25 @@ class MainActivity : Activity() {
         }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         appDlg = overlay
-        if (focusContent) content.requestFocus() else firstBtn?.requestFocus()
+        appDlgItems.clear(); appDlgItems.addAll(nav)
+        val entry = if (focusContent) nav.firstOrNull() else firstBtn
+        // Фокус просим после первого прохода разметки: окно ещё не измерено, а очистка фокуса
+        // от только что закрытого окна может перекрыть просьбу, сделанную до разметки
+        entry?.post { if (appDlg === overlay) entry.requestFocus() }
     }
 
     /** Закрыть собственное окно источников. */
     private fun closeAppDlg() {
         val o = appDlg
-        if (o != null) { appDlg = null; root.removeView(o) }
+        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear() }
     }
 
     /** «Ссылка на плейлист»: до 10 ссылок в одном окне. */
     private fun showUrlsDialog() {
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
-        val add = tvButton(L.t("＋ Добавить ещё"))
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(scroll, LinearLayout.LayoutParams(-1, dp(240)))
-            addView(add, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        }
         val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
         val maxUrls = (MAX_SOURCES - localKeys.size).coerceAtLeast(1)
-        lateinit var refresh: () -> Unit
         fun addRow(text: String) {
             val ed = EditText(this).apply { setText(text); hint = "http://…/playlist.m3u"; setSingleLine() }
             val del = tvButton("✕")
@@ -2615,14 +2631,12 @@ class MainActivity : Activity() {
                 addView(ed, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(del, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             }
-            del.setOnClickListener { rows.removeView(row); refresh() }
+            del.setOnClickListener { rows.removeView(row) }
             rows.addView(row)
-            refresh()
         }
-        refresh = { add.visibility = if (rows.childCount >= maxUrls) View.GONE else View.VISIBLE }
         selectedList().filter { it !in localKeys }.ifEmpty { listOf("") }.take(maxUrls).forEach { addRow(it) }
-        add.setOnClickListener { if (rows.childCount < maxUrls) addRow("") }
-        showOverlayDialog(L.t("Ссылки на плейлисты (до 10)"), box, 0, true,
+        showOverlayDialog(L.t("Ссылки на плейлисты (до 10)"), scroll, 240, true,
+            L.t("＋ Добавить ещё") to { if (rows.childCount < maxUrls) addRow("") },
             L.t("Отмена") to { closeAppDlg() },
             L.t("Сохранить и загрузить") to {
                 val urls = (0 until rows.childCount).mapNotNull { i ->
@@ -2774,7 +2788,7 @@ class MainActivity : Activity() {
         })
         if (hasSaved) actions.add(L.t("Удалить плейлист…") to { showDeletePlaylistChooser() })
         actions.add(L.t("Отмена") to { closeAppDlg() })
-        showOverlayDialog(L.t("Выберите плейлисты"), scroll, if (hasSaved) 260 else 320, false, *actions.toTypedArray())
+        showOverlayDialog(L.t("Выберите плейлисты"), scroll, if (hasSaved) 260 else 320, true, *actions.toTypedArray())
     }
 
     /** Удаление сохранённых ссылок на плейлисты. Записи из файлов серверов не трогаем. */
@@ -2790,7 +2804,7 @@ class MainActivity : Activity() {
             box.addView(b)
         }
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        showOverlayDialog(L.t("Удалить плейлист"), scroll, 320, false, L.t("Назад") to { openServers() })
+        showOverlayDialog(L.t("Удалить плейлист"), scroll, 320, true, L.t("Назад") to { openServers() })
     }
 
     private fun confirmDeletePlaylist(s: Server) {
@@ -3366,13 +3380,32 @@ class MainActivity : Activity() {
             }
             return super.dispatchKeyEvent(e)
         }
-        // собственное окно источников: «Назад» закрывает его, остальные кнопки работают внутри
+        // собственное окно источников: «Назад» закрывает его; ↑/↓ двигаем фокус сами по пунктам окна —
+        // обычный поиск фокуса находит кнопки меню, оставшиеся под окном, и выделение «уходит» из окна
         if (appDlg != null) {
-            if (k == KeyEvent.KEYCODE_BACK) {
-                if (e.action == KeyEvent.ACTION_UP) closeAppDlg()
-                return true
+            when (k) {
+                KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) closeAppDlg(); return true }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && appDlgItems.isNotEmpty()) {
+                        var i = appDlgItems.indexOfFirst { it.hasFocus() }
+                        if (i < 0) i = appDlgItems.indexOfFirst { it === window.currentFocus }
+                        val cur = if (i < 0) (if (k == KeyEvent.KEYCODE_DPAD_DOWN) -1 else appDlgItems.size) else i
+                        val n = if (k == KeyEvent.KEYCODE_DPAD_DOWN) (cur + 1).coerceAtMost(appDlgItems.size - 1)
+                        else (cur - 1).coerceAtLeast(0)
+                        appDlgItems.getOrNull(n)?.takeIf { it.isShown }?.requestFocus()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    // фокус оказался вне окна — OK сначала вернёт его в окно, а не нажмёт кнопку под окном
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && appDlgItems.none { it.hasFocus() }) {
+                        appDlgItems.firstOrNull { it.isShown }?.requestFocus()
+                        return true
+                    }
+                    return super.dispatchKeyEvent(e)
+                }
+                else -> return super.dispatchKeyEvent(e)
             }
-            return super.dispatchKeyEvent(e)
         }
         if (panelOpen()) {
             // телепрограмма рядом со списком каналов: «←» из списка передач или «Назад» возвращает к выбору канала
