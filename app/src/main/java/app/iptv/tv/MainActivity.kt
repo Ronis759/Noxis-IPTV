@@ -2309,14 +2309,19 @@ class MainActivity : Activity() {
         detailsBrowse = browse
         ui.removeCallbacks(hideHud); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE
 
+        // карточка — половина экрана; на экранах с высокой плотностью половина в dp маленькая,
+        // поэтому содержимое немного уменьшаем, чтобы описание не сжалось в одну строку
+        val cardH = (resources.displayMetrics.heightPixels * 0.5f).toInt()
+        val k = minOf(1f, cardH / dp(280).toFloat())
         fun label(t: String, size: Float, color: Int, top: Int = 0) = TextView(this).apply {
-            text = t; textSize = size; setTextColor(color)
-            setPadding(0, dp(top), 0, 0)
+            text = t; textSize = size * k; setTextColor(color)
+            setPadding(0, dp((top * k).toInt()), 0, 0)
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundBg(Theme.hud)     // тот же полупрозрачный фон и скругление, что у инфобара
-            setPadding(dp(28), dp(20), dp(28), dp(20))
+            // тот же полупрозрачный фон, что у OSD-инфобара: размытый кадр + лёгкая вуаль
+            background = osdBg(this)
+            setPadding(dp((24 * k).toInt()), dp((16 * k).toInt()), dp((24 * k).toInt()), dp((16 * k).toInt()))
             addView(label(c.name, 22f, Color.WHITE))
             addView(label(p.title, 26f, Theme.accent, 6))
             addView(label(hm(p.s) + "–" + hm(p.e), 18f, Theme.gray, 6))
@@ -2327,21 +2332,21 @@ class MainActivity : Activity() {
         }
         val body = TextView(this).apply {
             text = if (p.description.isNotEmpty()) p.description else L.t("Описание отсутствует")
-            textSize = 18f; setTextColor(Color.WHITE)
-            setPadding(0, dp(14), 0, 0)
+            textSize = 18f * k; setTextColor(Color.WHITE)
+            setPadding(0, dp((14 * k).toInt()), 0, 0)
         }
         card.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = true
             addView(body)
-        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp((8 * k).toInt()) })
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
         fun actionButton(t: String) = tvButton(t).apply {
-            textSize = 18f; minHeight = dp(48); minimumHeight = dp(48)
-            setPadding(dp(20), dp(6), dp(20), dp(6))
+            textSize = 18f * k; minHeight = dp((48 * k).toInt()); minimumHeight = dp((48 * k).toInt())
+            setPadding(dp((20 * k).toInt()), dp((6 * k).toInt()), dp((20 * k).toInt()), dp((6 * k).toInt()))
             gravity = Gravity.CENTER
         }
         if (archiveAvailable) {
@@ -2349,22 +2354,23 @@ class MainActivity : Activity() {
                 setOnClickListener { closeProgramDetails(); playArch(p) }
             }
             detailsPlay = btPlay
-            buttons.addView(btPlay, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+            buttons.addView(btPlay, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp((12 * k).toInt()) })
         } else {
             detailsPlay = null
         }
         val btClose = actionButton(L.t("Закрыть")).apply { setOnClickListener { closeProgramDetails() } }
         buttons.addView(btClose, LinearLayout.LayoutParams(-2, -2))
-        card.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        card.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp((16 * k).toInt()) })
 
         val overlay = FrameLayout(this).apply {
-            Backdrop.capture(this@MainActivity)
-            background = Backdrop.frostBg(resources, 0x66000000) ?: ColorDrawable(0x66000000)   // матовое стекло + лёгкая вуаль
+            // подложка прозрачная: за пределами карточки виден идущий канал, а не размытый снимок экрана
+            background = ColorDrawable(Color.TRANSPARENT)
             isFocusable = true
             addView(card, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply {
                 leftMargin = dp(40); rightMargin = dp(40)
-                val maxH = (resources.displayMetrics.heightPixels * 0.8f).toInt()
-                height = maxH; width = (resources.displayMetrics.widthPixels * 0.8f).toInt()
+                // карточка — половина экрана по ширине и высоте
+                height = cardH
+                width = (resources.displayMetrics.widthPixels * 0.5f).toInt()
             })
             setOnClickListener { closeProgramDetails() }
         }
