@@ -254,11 +254,6 @@ class MainActivity : Activity() {
     private val showBuf = Runnable { if (!panelOpen()) bufView.visibility = View.VISIBLE }
     private val hideToast = Runnable { toastTv.visibility = View.GONE }
 
-    // Таймер сна
-    private lateinit var sleepTimer: SleepTimer
-    private lateinit var btSleepTimer: Button
-    private var sleepTimerWarningShown = false
-    private var sleepTimerDlg: FrameLayout? = null   // открытое окно таймера сна (закрывается только своим «Закрыть»)
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
     private fun now() = System.currentTimeMillis() / 1000
@@ -409,39 +404,6 @@ class MainActivity : Activity() {
         favs = PrefSet(prefs.getStringSet("fav", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("fav", HashSet(it)).commit() }
         categories = ChannelCategories(loadCategories()) { saveCategories(it) }
         hiddenGroups = PrefSet(prefs.getStringSet("hg", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("hg", HashSet(it)).commit() }
-
-        // Инициализация таймера сна
-        sleepTimer = SleepTimer(
-            onWarning = { remaining ->
-                if (!sleepTimerWarningShown) {
-                    sleepTimerWarningShown = true
-                    toast(L.t("Таймер сна: ") + L.t("осталось ") + SleepTimer.formatRemaining(remaining))
-                }
-            },
-            onExpire = {
-                // Плавное затухание громкости перед остановкой
-                val startVolume = player.volume
-                val fadeSteps = 20
-                val fadeDelay = 100L
-                var step = 0
-                val fadeRunnable = object : Runnable {
-                    override fun run() {
-                        if (step < fadeSteps) {
-                            val volume = startVolume * (1 - step.toFloat() / fadeSteps)
-                            player.volume = volume
-                            step++
-                            ui.postDelayed(this, fadeDelay)
-                        } else {
-                            player.pause()
-                            player.volume = startVolume
-                            toast(L.t("Таймер сна: воспроизведение остановлено"))
-                            sleepTimerWarningShown = false
-                        }
-                    }
-                }
-                ui.post(fadeRunnable)
-            }
-        )
 
         buildHud(); buildSeek(); buildPanels(); buildSetup(); buildServers(); buildToast(); applyFont()
         LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
@@ -1179,7 +1141,6 @@ class MainActivity : Activity() {
         }
         val btSound = small(tvButton(L.t("♫ Звук, субтитры, формат"))).apply { setOnClickListener { openPlayerOptions() } }
         val btFindCh = small(tvButton(L.t("⌕ Поиск канала…"))).apply { setOnClickListener { openSearch() } }
-        btSleepTimer = small(tvButton(sleepTimerLabel())).apply { setOnClickListener { showSleepTimerDialog() } }
         btOk = small(tvButton("")).apply {
             setOnClickListener { prefs.edit().putString("okact", if (okInfo()) "list" else "info").apply(); text = okLabel() }
         }
@@ -1275,7 +1236,7 @@ class MainActivity : Activity() {
             addView(btAdv); addView(advBox); addView(btApply)
         }
         section(L.t("Обновление")) { addView(btReload); addView(btUpd); addView(tvUpdStat); addView(tvStat) }
-        section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh); addView(btSleepTimer) }
+        section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh) }
         section(L.t("Оформление")) {
             addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
@@ -1459,7 +1420,7 @@ class MainActivity : Activity() {
                 ui.postDelayed(showBuf, if (readyMode == null) bufDelayFresh else bufDelayStall)
         }
     }
-    private fun closePanels() { closeDialog(); showPanel(null) }
+    private fun closePanels() { showPanel(null) }
     private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE || srvPanel.visibility == View.VISIBLE
 
     private fun toast(t: String) {
@@ -3361,14 +3322,6 @@ class MainActivity : Activity() {
             }
             return super.dispatchKeyEvent(e)
         }
-        // окно таймера сна: «Назад» закрывает его, а не выходит из приложения
-        if (sleepTimerDlg != null) {
-            if (k == KeyEvent.KEYCODE_BACK) {
-                if (e.action == KeyEvent.ACTION_UP) closeDialog()
-                return true
-            }
-            return super.dispatchKeyEvent(e)
-        }
         // собственное окно источников: «Назад» закрывает его; ↑/↓ двигаем фокус сами по пунктам окна —
         // обычный поиск фокуса находит кнопки меню, оставшиеся под окном, и выделение «уходит» из окна
         if (appDlg != null) {
@@ -3601,113 +3554,10 @@ class MainActivity : Activity() {
     }
     override fun onDestroy() {
         if (currentActivity === this) currentActivity = null
-        sleepTimer.cancel()
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)  // Очистить ВСЕ callbacks Handler'а для предотвращения утечек
         Iptv.onUa = null
         player.release()
     }
 
-    /* ---------- Таймер сна ---------- */
-
-    /** Метка кнопки таймера сна. */
-    private fun sleepTimerLabel(): String = if (sleepTimer.isActive()) {
-        L.t("⏲ Таймер сна: ") + SleepTimer.formatRemaining(sleepTimer.remaining())
-    } else {
-        L.t("⏲ Таймер сна")
-    }
-
-    /** Открыть диалог выбора времени для таймера сна. */
-    private fun showSleepTimerDialog() {
-        closeDialog()   // повторное открытие не должно оставлять старое окно поверх экрана
-        val dialog = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(16), dp(24), dp(16))
-            setBackgroundColor(Theme.deep)
-        }
-
-        val title = TextView(this).apply {
-            text = L.t("Установить таймер сна")
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        dialog.addView(title, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
-
-        val subtitle = TextView(this).apply {
-            text = L.t("Выключить через:")
-            textSize = 15f
-            setTextColor(Theme.gray)
-            gravity = Gravity.CENTER
-        }
-        dialog.addView(subtitle, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-
-        // Кнопки для каждого интервала
-        for (minutes in SleepTimer.INTERVALS) {
-            val btn = tvButton(SleepTimer.formatDuration(minutes)).apply {
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    sleepTimer.start(minutes) { ui.post { btSleepTimer.text = sleepTimerLabel() } }
-                    sleepTimerWarningShown = false
-                    toast(L.t("Таймер сна: ") + SleepTimer.formatDuration(minutes))
-                    closeDialog()
-                    btSleepTimer.text = sleepTimerLabel()
-                }
-            }
-            dialog.addView(btn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        }
-
-        // Кнопка отмены таймера (если активен)
-        if (sleepTimer.isActive()) {
-            val btnCancel = tvButton(L.t("Отменить таймер")).apply {
-                gravity = Gravity.CENTER
-                setTextColor(ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                    intArrayOf(focusInk(), Theme.gray)
-                ))
-                setOnClickListener {
-                    sleepTimer.cancel()
-                    sleepTimerWarningShown = false
-                    toast(L.t("Таймер сна отменён"))
-                    closeDialog()
-                    btSleepTimer.text = sleepTimerLabel()
-                }
-            }
-            dialog.addView(btnCancel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-        }
-
-        val btnClose = tvButton(L.t("Закрыть")).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener { closeDialog() }
-        }
-        dialog.addView(btnClose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-
-        // Отобразить диалог
-        val overlay = FrameLayout(this).apply {
-            Backdrop.capture(this@MainActivity)
-            background = Backdrop.frostBg(resources, 0xDD000000.toInt()) ?: ColorDrawable(0xDD000000.toInt())
-            addView(dialog, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            setOnClickListener { /* предотвратить закрытие по клику мимо */ }
-        }
-
-        // «Назад» закрывает только это окно (раньше вместо него закрывался последний элемент экрана)
-        overlay.setOnKeyListener { _, k, e ->
-            if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP) { closeDialog(); true } else false
-        }
-        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        sleepTimerDlg = overlay
-        // Найти первую кнопку и установить фокус
-        val firstBtn = dialog.getChildAt(2) // после title и subtitle
-        if (firstBtn is Button) firstBtn.requestFocus()
-    }
-
-    /** Закрыть собственные окна поверх видео: таймер сна и подробности передачи. */
-    private fun closeDialog() {
-        val overlay = sleepTimerDlg
-        if (overlay != null) {
-            sleepTimerDlg = null
-            root.removeView(overlay)
-        }
-        closeProgramDetails()
-    }
 }
