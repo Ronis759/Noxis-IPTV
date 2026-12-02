@@ -665,6 +665,8 @@ class MainActivity : Activity() {
                 grpList.setSelection(minOf(pos, ad(grpList).getCount() - 1))
             } else if (r.tag == "cat") {
                 showCategoryMenu(r.key)
+            } else if (r.tag == "src") {
+                showSourceMenu(r.key)
             }
             true
         }
@@ -1352,7 +1354,8 @@ class MainActivity : Activity() {
         val hid = groups.count { it in hiddenGroups } + categories.names().count { it in hiddenGroups }
         val total = groups.size + categories.names().size
         tvGroupsInfo.text = if (total == 0) L.t("Групп пока нет — загрузите плейлист")
-        else L.f("Всего: {0} · скрыто: {1} · OK — показать или скрыть группу", total, hid)
+        else L.f("Всего: {0} · скрыто: {1} · OK — показать или скрыть группу", total, hid) +
+            if (multiSrc) " · " + L.t("Долгое OK на плейлисте — свернуть или переименовать") else ""
         btShowAllGroups.visibility = if (hid > 0) View.VISIBLE else View.GONE
         val counts = chans.groupingBy { it.group }.eachCount()
         val perRow = 3
@@ -2476,8 +2479,9 @@ class MainActivity : Activity() {
         tvSrv.text = srvLabel()
     }
 
-    /** Подпись источника: имя из сохранённых плейлистов, «Локальный файл» или адрес сервера. */
+    /** Подпись источника: своё имя, имя из сохранённых плейлистов, «Локальный файл» или адрес сервера. */
     private fun sourceName(key: String): String {
+        customName(key)?.let { return it }
         savedPlaylists().firstOrNull { it.pl == key }?.name?.takeIf { it.isNotBlank() }?.let { return it }
         if (key == "local" || key.startsWith("local:")) return L.t("Локальный файл")
         return Iptv.hostOf(key)
@@ -2648,6 +2652,104 @@ class MainActivity : Activity() {
             if (p.size >= 2 && p[1].isNotEmpty()) Server(p[0], p[1], p.getOrElse(2) { "" }) else null
         }
 
+    /* ---------- своё имя плейлиста ---------- */
+
+    /** Своё имя плейлиста из настроек (`plnames`, строки «ключ\tимя»). null — не задано. */
+    private fun customName(key: String): String? =
+        (prefs.getString("plnames", "") ?: "").split("\n").firstOrNull {
+            it.split("\t").getOrNull(0) == key
+        }?.split("\t")?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+
+    /** Сохраняет своё имя плейлиста; пустое имя убирает переопределение. */
+    private fun setCustomName(key: String, name: String) {
+        val n = name.trim().replace("\t", " ").replace("\n", " ")
+        val lines = (prefs.getString("plnames", "") ?: "").split("\n")
+            .filter { it.isNotEmpty() && it.substringBefore("\t") != key }.toMutableList()
+        if (n.isNotEmpty()) lines.add(key + "\t" + n)
+        prefs.edit().putString("plnames", lines.joinToString("\n")).apply()
+    }
+
+    /** Новое имя плейлиста: сохраняет и обновляет всё, где оно показано (список групп, «Текущий источник»). */
+    private fun applyCustomName(key: String, name: String) {
+        setCustomName(key, name)
+        val n = sourceName(key)
+        sources = sources.map { if (it.key == key) Source(it.key, n) else it }
+        chans.forEach { if (it.src == key) it.srcName = n }
+        prefs.edit().putString("srvn", selectedList().joinToString(", ") { sourceName(it) }).apply()
+        tvSrv.text = srvLabel()
+        if (::grpList.isInitialized) ad(grpList).set(groupRows())
+        refreshTitle()
+        toast(L.f("Плейлист переименован: {0}", n))
+        if (::grpList.isInitialized && grpList.visibility == View.VISIBLE) grpList.requestFocus()
+    }
+
+    /** Меню плейлиста в списке групп: свернуть/развернуть его группы и переименовать. */
+    private fun showSourceMenu(g: String) {
+        val key = srcSel(g) ?: return
+        val s = sources.firstOrNull { it.key == key } ?: return
+        val open = key in srcOpen
+        val info = TextView(this).apply {
+            text = L.f("каналов: {0}", chans.count { it.src == key })
+            textSize = 14f; setTextColor(Theme.gray); setPadding(dp(2), 0, dp(2), dp(4))
+        }
+        showOverlayDialog(s.name, info, 0, false,
+            (if (open) L.t("▾ Свернуть плейлист") else L.t("▸ Развернуть плейлист")) to {
+                if (open) srcOpen.remove(key) else srcOpen.add(key)
+                closeAppDlg()
+                refreshSourceRows(g)
+            },
+            L.t("✎ Переименовать плейлист…") to { showRenamePlaylistDialog(key) },
+            L.t("Отмена") to { closeAppDlg() })
+    }
+
+    /** Обновляет список групп и возвращает фокус на строку плейлиста [g]. */
+    private fun refreshSourceRows(g: String) {
+        val rows = groupRows()
+        ad(grpList).set(rows)
+        val pos = rows.indexOfFirst { it.tag == "src" && it.key == g }
+        if (pos >= 0) { grpList.setSelection(pos); grpList.requestFocus() }
+    }
+
+    /** Окно ввода своего имени плейлиста. Пустое имя — снова автоматическое. */
+    private fun showRenamePlaylistDialog(key: String) {
+        val current = customName(key) ?: ""
+        val ed = EditText(this).apply {
+            setText(current)
+            hint = L.t("Новое имя плейлиста (пусто — автоматическое)")
+            setSingleLine()
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = L.t("Сейчас: ") + sourceName(key)
+                textSize = 13f; setTextColor(Theme.gray); setPadding(dp(2), 0, dp(2), dp(8))
+            })
+            addView(ed)
+        }
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        actions.add(L.t("Сохранить") to {
+            val v = ed.text.toString(); closeAppDlg(); applyCustomName(key, v)
+        })
+        if (current.isNotEmpty()) actions.add(L.t("Сбросить имя") to { closeAppDlg(); applyCustomName(key, "") })
+        actions.add(L.t("Отмена") to { closeAppDlg() })
+        showOverlayDialog(L.t("Переименовать плейлист"), box, 0, true, *actions.toTypedArray())
+    }
+
+    /** Выбор плейлиста для переименования (окно «Выберите плейлисты»). */
+    private fun showRenamePlaylistChooser(l: List<Server>) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (s in l) {
+            val b = tvButton(sourceName(s.pl) + "   ·   " + Iptv.hostOf(s.pl)).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener { showRenamePlaylistDialog(s.pl) }
+            }
+            box.addView(b)
+        }
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
+        showOverlayDialog(L.t("Переименовать плейлист"), scroll, 320, true,
+            L.t("Назад") to { showServerChooser(l) })
+    }
+
     /* ---------- часовой пояс программы (в минутах) ---------- */
     /** Сохранённый пояс в минутах; старое значение в часах («tz») пересчитывается. */
     private fun tzMin(): Int = if (prefs.contains("tzm")) prefs.getInt("tzm", 0) else prefs.getInt("tz", 0) * 60
@@ -2736,6 +2838,7 @@ class MainActivity : Activity() {
                 loadAll(false, announce = false)
             }
         })
+        if (l.isNotEmpty()) actions.add(L.t("Переименовать плейлист…") to { showRenamePlaylistChooser(l) })
         if (hasSaved) actions.add(L.t("Удалить плейлист…") to { showDeletePlaylistChooser() })
         actions.add(L.t("Отмена") to { closeAppDlg() })
         showOverlayDialog(L.t("Выберите плейлисты"), scroll, if (hasSaved) 260 else 320, true, *actions.toTypedArray())
