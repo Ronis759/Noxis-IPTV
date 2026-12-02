@@ -159,7 +159,7 @@ object En {
         "Архив: " to "Archive: ",
         "Листать ↑/↓: " to "Up/Down switches: ",
         "OK при просмотре: " to "OK while watching: ",
-        "инфобар канала (повторное OK — список)" to "channel infobar (OK again — list)",
+        "инфобар канала (повторное OK — описание передачи)" to "channel infobar (OK again — programme description)",
         "список каналов" to "channel list",
         "по выбранному списку (группа, избранное)" to "within the selected list (group, favorites)",
         "по всем каналам, по порядку номеров" to "through all channels, in number order",
@@ -382,5 +382,6 @@ object En {
         "пользовательская" to "custom",
         "Файл: по строке «Название | ссылка | адрес программы». Подходит server_IPTV.txt и старый servers.txt." to "File: one line per server - Name | link | guide address. server_IPTV.txt and the old servers.txt both work.",
         "Удалить" to "Delete",
+        "Архив для этого канала недоступен" to "Archive is not available for this channel",
     )
 }

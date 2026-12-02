@@ -138,6 +138,11 @@ class MainActivity : Activity() {
     private val appDlgItems = ArrayList<View>()
     private var appDlgNavRebuild: (() -> Unit)? = null   // пересобрать обход пультом, если содержимое окна изменилось
     private lateinit var hudLogo: ImageView
+    private lateinit var osdPanel: LinearLayout   // панель описания передачи — появляется над плашкой канала
+    private lateinit var osdTitle: TextView       // время и название передачи в этой панели
+    private lateinit var osdDesc: TextView        // описание передачи
+    private lateinit var osdScroll: ScrollView    // прокрутка описания (▲▼), когда текст не влезает
+    private lateinit var osdHint: TextView        // подсказка «◄ ► — другие передачи архива»
     private lateinit var seekBox: LinearLayout
     private lateinit var seekBar: ProgressBar
     private lateinit var seekT: TextView
@@ -224,10 +229,12 @@ class MainActivity : Activity() {
     private var longAct = KeyAction.NONE
     private lateinit var btDim: Button
     private lateinit var dimOverlay: View
-    private var detailsDialog: FrameLayout? = null   // подробное окно передачи (полупрозрачная карточка)
-    private var detailsProg: Prog? = null            // передача, показанная в подробном окне
-    private var detailsBrowse = false                // true — включено листание архива стрелками
-    private var detailsPlay: Button? = null          // кнопка «Смотреть» в подробном окне
+    private var osdBig = false                       // плашка канала развёрнута в панель с описанием передачи
+    private var osdProg: Prog? = null                // передача, показанная в развёрнутой панели (листается ◄ ►)
+    private var osdNoArchHint = false                // подсказка «архива нет» уже показана в этой панели
+    private var osdAnim: android.animation.ValueAnimator? = null   // анимация разворота/сворачивания плашки
+    private var okHoldFired = false                  // долгое OK в архиве уже сработало (развернуло панель)
+    private var osdIgnoreOkUp = false                // отпускание OK, которым открыли панель, не закрывает её
     private val DIM_MIN = 30
     private val EPG_CHECK_MS = 30 * 60 * 1000L   // как часто проверять, не пора ли тихо обновить программу
     private var panelDim = 95   // непрозрачность подложки панелей (списки каналов, телепрограмма, группы, серверы), %
@@ -248,6 +255,8 @@ class MainActivity : Activity() {
         override fun run() { if (hudBox.visibility == View.VISIBLE && arch != null) { updateHudProgress(); ui.postDelayed(this, 500) } }
     }
     private val hideHud = Runnable { hudBox.visibility = View.GONE }
+    /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
+    private val okHold = Runnable { okHoldFired = true; expandOsd() }
     // Кружок буферизации: при переключении канала поток ещё ни разу не играл — ждём 3 с,
     // при подвисании во время просмотра — 2 с. Обычная задержка старта IPTV-потока остаётся незамеченной.
     private val bufDelayFresh = 3000L
@@ -406,7 +415,7 @@ class MainActivity : Activity() {
         categories = ChannelCategories(loadCategories()) { saveCategories(it) }
         hiddenGroups = PrefSet(prefs.getStringSet("hg", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("hg", HashSet(it)).commit() }
 
-        buildHud(); buildSeek(); buildPanels(); buildSetup(); buildServers(); buildToast(); applyFont()
+        buildHud(); buildOsdPanel(); buildSeek(); buildPanels(); buildSetup(); buildServers(); buildToast(); applyFont()
         LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
         // тип архива по умолчанию — flussonic (один раз переводим и ранее сохранённое значение по умолчанию)
         if (prefs.getInt("ctv", 0) < 1) prefs.edit().putString("ct", "flussonic").putInt("ctv", 1).apply()
@@ -491,6 +500,7 @@ class MainActivity : Activity() {
             progressTintList = ColorStateList.valueOf(Theme.accent)
             progressBackgroundTintList = ColorStateList.valueOf(Theme.stroke)
         }
+        // описание передачи показывается не в плашке, а в отдельной панели над ней
         val hudCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(hudT); addView(hudRow)
@@ -501,6 +511,40 @@ class MainActivity : Activity() {
         val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         lp.setMargins(dp(20), 0, dp(20), dp(28))
         root.addView(hudBox, lp)
+    }
+
+    /** Панель подробного описания передачи: появляется над плашкой канала, плашка остаётся на месте. */
+    private fun buildOsdPanel() {
+        osdTitle = TextView(this).apply {
+            textSize = 20f; setTextColor(Theme.accent); maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        osdDesc = TextView(this).apply {
+            textSize = 18f; setTextColor(Color.WHITE)
+            setLineSpacing(dp(4).toFloat(), 1f)
+        }
+        osdScroll = ScrollView(this).apply {
+            isFocusable = false
+            isVerticalScrollBarEnabled = true
+            addView(osdDesc)
+        }
+        osdHint = TextView(this).apply {
+            textSize = 14f; setTextColor(Theme.gray); maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(12), 0, 0)
+        }
+        osdPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = osdBg(this)
+            setPadding(dp(28), dp(16), dp(28), dp(16))
+            visibility = View.GONE
+            addView(osdTitle)
+            addView(osdScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+            addView(osdHint)
+        }
+        val lp = FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM)
+        lp.setMargins(dp(20), 0, dp(20), dp(28))
+        root.addView(osdPanel, lp)
     }
 
     /** Панель перемотки архива: название передачи, полоса прогресса, время. */
@@ -1440,7 +1484,8 @@ class MainActivity : Activity() {
         return if (m >= 60) L.f("ещё {0} ч {1} мин", m / 60, String.format(Locale.US, "%02d", m % 60)) else L.f("ещё {0} мин", m)
     }
 
-    private fun hud() {
+    /** Заполняет плашку данными текущего канала: название, передача, «далее», полоса прогресса. */
+    private fun fillHud() {
         val c = cur ?: return
         val a = arch
         val p = a ?: nowProg(c)
@@ -1458,11 +1503,17 @@ class MainActivity : Activity() {
             hudLeft.text = leftLabel(p.e - t); hudLeft.visibility = View.VISIBLE
         } else if (a != null) updateHudProgress()
         else { hudBar.visibility = View.GONE; hudLeft.visibility = View.GONE }
+    }
+
+    private fun hud() {
+        if (cur == null) return
+        if (osdBig) collapseOsd()   // сменили канал при открытой панели описания — закрываем её
+        fillHud()
         frostFrame()
         hudBox.visibility = View.VISIBLE
         ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
         ui.removeCallbacks(seekTick)
-        if (a != null) ui.postDelayed(seekTick, 500)
+        if (arch != null) ui.postDelayed(seekTick, 500)
     }
 
     /* ---------- панели ---------- */
@@ -2252,7 +2303,7 @@ class MainActivity : Activity() {
     /** OK при просмотре: true — показать инфобар канала (повторное OK открывает список), false — сразу открыть список каналов. */
     private fun okInfo() = prefs.getString("okact", "info") != "list"
 
-    private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (повторное OK — список)") else L.t("список каналов")
+    private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (повторное OK — описание передачи)") else L.t("список каналов")
 
     /** Инфобар канала виден (в архиве — панель перемотки). */
     private fun osdVisible() = hudBox.visibility == View.VISIBLE || seekBox.visibility == View.VISIBLE
@@ -2260,100 +2311,135 @@ class MainActivity : Activity() {
     /** Инфобар канала с полосой прогресса передачи; в архиве — панель перемотки с позицией воспроизведения. */
     private fun showOsd() { if (arch != null) showSeek() else hud() }
 
-    /** Подробности текущей передачи из EPG. Открывается повторным нажатием OK после инфобара. */
-    private fun showProgramDetails(prog: Prog? = null, browse: Boolean = detailsBrowse) {
+    /* ---------- панель описания передачи ---------- */
+
+    /**
+     * Показывает над плашкой канала панель с описанием передачи — почти на весь экран.
+     * Плашка канала остаётся на месте. Открывается вторым OK в прямом эфире и долгим OK в архиве.
+     */
+    private fun expandOsd() {
         val c = cur ?: return
-        val p = prog ?: arch ?: nowProg(c) ?: run {
+        val p = arch ?: nowProg(c) ?: run {
             toast(L.t("Для текущего канала нет программы передач"))
             return
         }
-        val archiveAvailable = Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
-        val archive = archivedPrograms(c, p)
-        closeProgramDetails()
-        detailsProg = p
-        detailsBrowse = browse
-        ui.removeCallbacks(hideHud); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE
-
-        // карточка — половина экрана; на экранах с высокой плотностью половина в dp маленькая,
-        // поэтому содержимое немного уменьшаем, чтобы описание не сжалось в одну строку
-        val cardH = (resources.displayMetrics.heightPixels * 0.5f).toInt()
-        val k = minOf(1f, cardH / dp(280).toFloat())
-        fun label(t: String, size: Float, color: Int, top: Int = 0) = TextView(this).apply {
-            text = t; textSize = size * k; setTextColor(color)
-            setPadding(0, dp((top * k).toInt()), 0, 0)
-        }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            // тот же полупрозрачный фон, что у OSD-инфобара: размытый кадр + лёгкая вуаль
-            background = osdBg(this)
-            setPadding(dp((24 * k).toInt()), dp((16 * k).toInt()), dp((24 * k).toInt()), dp((16 * k).toInt()))
-            addView(label(c.name, 22f, Color.WHITE))
-            addView(label(p.title, 26f, Theme.accent, 6))
-            addView(label(hm(p.s) + "–" + hm(p.e), 18f, Theme.gray, 6))
-            if (archive.size > 1) addView(label(
-                if (browse) "◄ ► — " + L.t("другие передачи архива") else "▲ — " + L.t("листать передачи архива"),
-                14f, Theme.gray, 6
-            ))
-        }
-        val body = TextView(this).apply {
-            text = if (p.description.isNotEmpty()) p.description else L.t("Описание отсутствует")
-            textSize = 18f * k; setTextColor(Color.WHITE)
-            setPadding(0, dp((14 * k).toInt()), 0, 0)
-        }
-        card.addView(ScrollView(this).apply {
-            isVerticalScrollBarEnabled = true
-            addView(body)
-        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp((8 * k).toInt()) })
-
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        }
-        fun actionButton(t: String) = tvButton(t).apply {
-            textSize = 18f * k; minHeight = dp((48 * k).toInt()); minimumHeight = dp((48 * k).toInt())
-            setPadding(dp((20 * k).toInt()), dp((6 * k).toInt()), dp((20 * k).toInt()), dp((6 * k).toInt()))
-            gravity = Gravity.CENTER
-        }
-        if (archiveAvailable) {
-            val btPlay = actionButton("▶ " + L.t("Смотреть")).apply {
-                setOnClickListener { closeProgramDetails(); playArch(p) }
-            }
-            detailsPlay = btPlay
-            buttons.addView(btPlay, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp((12 * k).toInt()) })
-        } else {
-            detailsPlay = null
-        }
-        val btClose = actionButton(L.t("Закрыть")).apply { setOnClickListener { closeProgramDetails() } }
-        buttons.addView(btClose, LinearLayout.LayoutParams(-2, -2))
-        card.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp((16 * k).toInt()) })
-
-        val overlay = FrameLayout(this).apply {
-            // подложка прозрачная: за пределами карточки виден идущий канал, а не размытый снимок экрана
-            background = ColorDrawable(Color.TRANSPARENT)
-            isFocusable = true
-            addView(card, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply {
-                leftMargin = dp(40); rightMargin = dp(40)
-                // карточка — половина экрана по ширине и высоте
-                height = cardH
-                width = (resources.displayMetrics.widthPixels * 0.5f).toInt()
-            })
-            setOnClickListener { closeProgramDetails() }
-        }
-        card.setOnClickListener { /* клик по карточке не закрывает окно */ }
-        detailsDialog = overlay
-        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        // по умолчанию выделена «Закрыть»
-        btClose.requestFocus()
+        osdProg = p
+        osdNoArchHint = false
+        osdIgnoreOkUp = okHoldFired   // открыли долгим OK — отпускание не должно сразу закрыть панель
+        ui.removeCallbacks(hideHud)          // пока панель открыта, плашка сама не скрывается
+        hudBox.visibility = View.VISIBLE     // плашка канала остаётся под панелью
+        frostFrame()
+        fillOsdBig(p)
+        osdBig = true
+        // панель стоит вплотную над плашкой: нижний отступ = отступ плашки + её высота
+        val lp = osdPanel.layoutParams as FrameLayout.LayoutParams
+        lp.bottomMargin = dp(28) + (if (hudBox.height > 0) hudBox.height else dp(96)) + dp(10)
+        lp.height = 0
+        osdPanel.layoutParams = lp
+        osdPanel.visibility = View.VISIBLE
+        osdPanel.alpha = 0f
+        osdPanel.animate().alpha(1f).setDuration(if (LiquidGlass.enabled) 220L else 0L).start()
+        // с описанием — до самого верха экрана; без описания — только под содержимое, без пустоты
+        val target = if (p.description.isNotEmpty()) osdFullHeight() else osdNaturalHeight()
+        animateOsd(0, target, wrap = false, hideAtEnd = false)
     }
 
-    /** Закрывает подробное окно передачи, если оно открыто. */
-    private fun closeProgramDetails() {
-        val d = detailsDialog ?: return
-        detailsDialog = null
-        detailsProg = null
-        detailsBrowse = false
-        detailsPlay = null
-        root.removeView(d)
+    /** Убирает панель описания — плашка канала остаётся и гаснет как обычно. */
+    private fun collapseOsd() {
+        if (!osdBig) return
+        val from = osdPanel.height
+        osdBig = false
+        osdProg = null
+        osdPanel.animate().cancel()
+        osdPanel.animate().alpha(0f).setDuration(if (LiquidGlass.enabled) 160L else 0L).start()
+        animateOsd(from, 0, wrap = false, hideAtEnd = true)
+        ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
+    }
+
+    /** Мгновенно убирает панель описания без анимации. */
+    private fun resetOsdBig() {
+        osdAnim?.cancel(); osdAnim = null
+        osdBig = false
+        osdProg = null
+        osdPanel.animate().cancel()
+        osdPanel.visibility = View.GONE
+        osdPanel.alpha = 1f
+        val lp = osdPanel.layoutParams as FrameLayout.LayoutParams
+        lp.height = 0
+        osdPanel.layoutParams = lp
+    }
+
+    /** Высота панели с описанием: от низа плашки до 28 dp от верхнего края экрана. */
+    private fun osdFullHeight(): Int {
+        val bottom = dp(28) + (if (hudBox.height > 0) hudBox.height else dp(96)) + dp(10)
+        return resources.displayMetrics.heightPixels - dp(28) - bottom
+    }
+
+    /** Высота панели по содержимому — чтобы без описания она не растягивалась в пустоту. */
+    private fun osdNaturalHeight(): Int {
+        val w = resources.displayMetrics.widthPixels - dp(40)
+        osdPanel.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        return osdPanel.measuredHeight
+    }
+
+    /** Плавно меняет высоту панели — пружиной, если включены «Анимации tvOS». */
+    private fun animateOsd(from: Int, target: Int, wrap: Boolean, hideAtEnd: Boolean) {
+        osdAnim?.cancel(); osdAnim = null
+        val lp = osdPanel.layoutParams as FrameLayout.LayoutParams
+        fun finish() {
+            lp.height = if (wrap) FrameLayout.LayoutParams.WRAP_CONTENT else target
+            osdPanel.layoutParams = lp
+            if (hideAtEnd) { osdPanel.visibility = View.GONE; osdPanel.alpha = 1f }
+            osdAnim = null
+        }
+        if (!LiquidGlass.enabled || from == target) { finish(); return }
+        val lo = minOf(from, target); val hi = maxOf(from, target)
+        lp.height = from            // стартуем с текущей высоты, без «прыжка» на первом кадре
+        osdPanel.layoutParams = lp
+        val a = android.animation.ValueAnimator.ofInt(from, target).apply {
+            duration = 320
+            interpolator = SpringAnim.interpolator
+        }
+        a.addUpdateListener {
+            lp.height = (it.animatedValue as Int).coerceIn(lo, hi)
+            osdPanel.layoutParams = lp
+        }
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) { finish() }
+        })
+        osdAnim = a
+        a.start()
+    }
+
+    /** Заполняет панель описания данными передачи [p]; плашка канала не меняется. */
+    private fun fillOsdBig(p: Prog) {
+        val c = cur ?: return
+        osdTitle.text = "${hm(p.s)}–${hm(p.e)}  ${p.title}"
+        osdDesc.text = p.description
+        osdScroll.visibility = if (p.description.isNotEmpty()) View.VISIBLE else View.GONE
+        osdScroll.scrollTo(0, 0)
+        val many = archivedPrograms(c, p).size > 1
+        val play = canPlayOsd(p)
+        osdHint.text = (if (many) "◄ ► — " + L.t("другие передачи архива") else "") +
+            (if (play) (if (many) "   ·   " else "") + "OK — " + L.t("Смотреть") else "")
+        osdHint.visibility = if (osdHint.text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    /** Можно ли включить показанную передачу из архива (текущий прямой эфир и так играет). */
+    private fun canPlayOsd(p: Prog): Boolean {
+        val c = cur ?: return false
+        val t = now()
+        if (arch == null && t in p.s until p.e) return false
+        return Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
+    }
+
+    /** OK в развёрнутой панели: включает показанную передачу из архива, иначе просто сворачивает панель. */
+    private fun okOsd() {
+        val p = osdProg ?: return
+        if (canPlayOsd(p)) playArch(p) else collapseOsd()
     }
 
     /** Передачи канала, доступные в архиве (уже закончились), по времени. */
@@ -2365,18 +2451,32 @@ class MainActivity : Activity() {
         return if (l.none { it.s == base.s && it.e == base.e }) (l + base).sortedBy { it.s } else l
     }
 
-    /** Переход по архиву в подробном окне: -1 — раньше, +1 — позже. */
-    private fun stepDetails(dir: Int) {
+    /** ◄ ► в развёрнутой панели: предыдущая / следующая передача архива этого канала. */
+    private fun stepOsdArchive(dir: Int) {
         val c = cur ?: return
-        val p = detailsProg ?: return
+        val p = osdProg ?: return
         val l = archivedPrograms(c, p)
         val i = l.indexOfFirst { it.s == p.s && it.e == p.e }
+        if (l.size <= 1) {
+            if (!osdNoArchHint) { osdNoArchHint = true; toast(L.t("Архив для этого канала недоступен")) }
+            return
+        }
         val j = i + dir
         if (i < 0 || j !in l.indices) {
             toast(if (dir < 0) L.t("Раньше передач в архиве нет") else L.t("Позже передач в архиве нет"))
             return
         }
-        showProgramDetails(l[j], true)
+        osdProg = l[j]
+        fillOsdBig(l[j])
+        // с описанием — почти весь экран; без описания — только под содержимое, без пустоты
+        val target = if (l[j].description.isNotEmpty()) osdFullHeight() else osdNaturalHeight()
+        animateOsd(osdPanel.height, target, wrap = false, hideAtEnd = false)
+    }
+
+    /** ▲▼ в развёрнутой панели: прокрутка длинного описания. */
+    private fun scrollOsdDesc(dir: Int) {
+        if (osdScroll.visibility != View.VISIBLE) return
+        osdScroll.smoothScrollBy(0, dir * dp(72))
     }
 
     private fun zapByList() = prefs.getString("zapm", "list") != "all"
@@ -3432,36 +3532,6 @@ class MainActivity : Activity() {
     /* ---------- пульт ---------- */
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val k = e.keyCode
-        // подробное окно передачи: «Назад» закрывает, остальные кнопки — как обычно внутри окна
-        if (detailsDialog != null) {
-            if (k == KeyEvent.KEYCODE_BACK) {
-                if (e.action == KeyEvent.ACTION_UP) closeProgramDetails()
-                return true
-            }
-            if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_PAGE_UP) {
-                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !detailsBrowse) {
-                    val p = detailsProg
-                    if (p != null && archivedPrograms(cur ?: return true, p).size > 1) {
-                        detailsBrowse = true
-                        showProgramDetails(p, true)
-                    } else toast(L.t("В архиве нет других передач"))
-                }
-                return true
-            }
-            if (detailsBrowse && (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) stepDetails(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
-                return true
-            }
-            // вниз — фокус на кнопку «Смотреть» выбранной передачи архива
-            if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_PAGE_DOWN) {
-                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
-                    val b = detailsPlay
-                    if (b != null) b.requestFocus() else toast(L.t("Эта передача недоступна в архиве"))
-                }
-                return true
-            }
-            return super.dispatchKeyEvent(e)
-        }
         // собственное окно источников: «Назад» закрывает его; ↑/↓ двигаем фокус сами по пунктам окна —
         // обычный поиск фокуса находит кнопки меню, оставшиеся под окном, и выделение «уходит» из окна
         if (appDlg != null) {
@@ -3557,6 +3627,32 @@ class MainActivity : Activity() {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) typeDigit(dg)
             return true
         }
+        // открыта панель описания: ◄ ► листают архив, ▲▼ прокручивают описание, OK включает передачу, «Назад» закрывает
+        if (osdBig) {
+            val down = e.action == KeyEvent.ACTION_DOWN
+            val okKey = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER
+            if (down && e.repeatCount == 0) {
+                // панель открыли долгим OK — его отпускание не должно сразу закрыть её
+                osdIgnoreOkUp = okKey && okHoldFired
+            }
+            when {
+                k == KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) collapseOsd(); return true }
+                okKey -> {
+                    if (down) { if (e.repeatCount == 0) okOsd() }
+                    else {
+                        ui.removeCallbacks(okHold)
+                        okHoldFired = false
+                        if (osdIgnoreOkUp) osdIgnoreOkUp = false else okOsd()
+                    }
+                    return true
+                }
+                k == KeyEvent.KEYCODE_DPAD_LEFT -> { if (down && e.repeatCount == 0) stepOsdArchive(-1); return true }
+                k == KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down && e.repeatCount == 0) stepOsdArchive(1); return true }
+                k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_PAGE_UP -> { if (down) scrollOsdDesc(-1); return true }
+                k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_PAGE_DOWN -> { if (down) scrollOsdDesc(1); return true }
+            }
+            // остальные кнопки (Info, Меню, цифры…) работают как обычно; hud() при этом закроет панель
+        }
         val live = setOf(
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
@@ -3574,6 +3670,23 @@ class MainActivity : Activity() {
             return true
         }
         if (k !in live) return super.dispatchKeyEvent(e)
+        // в архиве короткое OK — пауза, а долгое (≈0,5 с) — панель с описанием передачи
+        if (arch != null && KeyMap.normLong(k) == KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (e.action == KeyEvent.ACTION_DOWN) {
+                if (e.repeatCount == 0 && !okHoldFired) {
+                    ui.removeCallbacks(okHold)
+                    ui.postDelayed(okHold, 500)
+                }
+                return true
+            }
+            if (e.action == KeyEvent.ACTION_UP) {
+                ui.removeCallbacks(okHold)
+                val fired = okHoldFired
+                okHoldFired = false
+                if (!fired) onLiveKey(k)
+                return true
+            }
+        }
         // Долгое нажатие (OK, ↑, ↓, →, ←): если на кнопку назначено долгое действие, короткое выполняется при отпускании,
         // долгое — после ≈0,5 с удержания. Без назначенного долгого действия кнопка работает сразу, как раньше.
         val nk = KeyMap.normLong(k)
@@ -3653,8 +3766,8 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> when {
                 numBuf.isNotEmpty() -> commitNum()
                 arch != null -> { player.playWhenReady = !player.playWhenReady; showSeek() }
-                okInfo() && !osdVisible() -> showOsd()   // первое OK — инфобар канала, повторное — список
-                osdVisible() -> showProgramDetails()
+                okInfo() && !osdVisible() -> showOsd()   // первое OK — инфобар канала, повторное — описание передачи
+                osdVisible() -> expandOsd()
                 else -> openChans()
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> if (arch != null) seekArch(-30000) else openArch()
