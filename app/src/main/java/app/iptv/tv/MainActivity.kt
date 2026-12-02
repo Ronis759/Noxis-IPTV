@@ -538,6 +538,9 @@ class MainActivity : Activity() {
             background = osdBg(this)
             setPadding(dp(28), dp(16), dp(28), dp(16))
             visibility = View.GONE
+            // нажатия «в пустоту» панель не перехватывает: кнопки пульта обрабатывает окно целиком
+            isClickable = false
+            isFocusable = false
             addView(osdTitle)
             addView(osdScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
             addView(osdHint)
@@ -2347,12 +2350,15 @@ class MainActivity : Activity() {
     /** Убирает панель описания — плашка канала остаётся и гаснет как обычно. */
     private fun collapseOsd() {
         if (!osdBig) return
-        val from = osdPanel.height
         osdBig = false
         osdProg = null
+        osdIgnoreOkUp = false
+        ui.removeCallbacks(okHold)
+        okHoldFired = false
         osdPanel.animate().cancel()
         osdPanel.animate().alpha(0f).setDuration(if (LiquidGlass.enabled) 160L else 0L).start()
-        animateOsd(from, 0, wrap = false, hideAtEnd = true)
+        // панель убирается сразу из обработки нажатий — отпускание кнопки уже до неё не дойдёт
+        animateOsd(osdPanel.height, 0, wrap = false, hideAtEnd = true)
         ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
     }
 
@@ -3638,11 +3644,17 @@ class MainActivity : Activity() {
             when {
                 k == KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) collapseOsd(); return true }
                 okKey -> {
-                    if (down) { if (e.repeatCount == 0) okOsd() }
-                    else {
+                    if (down) {
+                        if (e.repeatCount == 0) {
+                            ui.removeCallbacks(okHold)
+                            okHoldFired = false
+                            okOsd()
+                        }
+                    } else {
                         ui.removeCallbacks(okHold)
+                        // отпускание долгого OK панель не закрывает: она уже открыта этим нажатием
+                        if (osdIgnoreOkUp) osdIgnoreOkUp = false
                         okHoldFired = false
-                        if (osdIgnoreOkUp) osdIgnoreOkUp = false else okOsd()
                     }
                     return true
                 }
