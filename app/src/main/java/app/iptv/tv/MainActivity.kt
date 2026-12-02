@@ -136,6 +136,7 @@ class MainActivity : Activity() {
     private var appDlg: View? = null     // собственное окно источников: системные AlertDialog не везде берут фокус с пульта
     /** Пункты окна источников по порядку (строки списка, затем кнопки): фокус ходит только по ним, не уходит в меню под окном. */
     private val appDlgItems = ArrayList<View>()
+    private var appDlgNavRebuild: (() -> Unit)? = null   // пересобрать обход пультом, если содержимое окна изменилось
     private lateinit var hudLogo: ImageView
     private lateinit var seekBox: LinearLayout
     private lateinit var seekBar: ProgressBar
@@ -2532,13 +2533,16 @@ class MainActivity : Activity() {
         }
         // порядок обхода пультом: пункты содержимого сверху вниз, затем кнопки внизу окна.
         // Обычный поиск фокуса находит кнопки меню, оставшиеся под окном, поэтому ↑/↓ ведём сами.
+        // Содержимое может меняться после открытия (окно ссылок добавляет и удаляет строки) —
+        // тогда порядок пересобирается, иначе пульт новую строку не видит.
         val nav = ArrayList<View>()
-        fun collect(v: View) {
+        val dlgBtns = ArrayList<View>()
+        fun collect(v: View, into: MutableList<View>) {
             if (v.visibility != View.VISIBLE) return
-            if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i))
-            if (v.isFocusable && v !is ScrollView) nav.add(v)
+            if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), into)
+            if (v.isFocusable && v !is ScrollView) into.add(v)
         }
-        collect(content)
+        collect(content, nav)
         var firstBtn: Button? = null
         for ((label, act) in buttons) {
             val b = tvButton(label).apply {
@@ -2547,7 +2551,15 @@ class MainActivity : Activity() {
             }
             card.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             nav.add(b)
+            dlgBtns.add(b)
             if (firstBtn == null) firstBtn = b
+        }
+        appDlgNavRebuild = {
+            val fresh = ArrayList<View>()
+            collect(content, fresh)
+            fresh.addAll(dlgBtns)
+            nav.clear(); nav.addAll(fresh)
+            appDlgItems.clear(); appDlgItems.addAll(fresh)
         }
         val overlay = FrameLayout(this).apply {
             Backdrop.capture(this@MainActivity)
@@ -2568,7 +2580,7 @@ class MainActivity : Activity() {
     /** Закрыть собственное окно источников. */
     private fun closeAppDlg() {
         val o = appDlg
-        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear() }
+        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null }
     }
 
     /** «Ссылка на плейлист»: до 10 ссылок в одном окне. */
@@ -2577,20 +2589,45 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
         val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
         val maxUrls = (MAX_SOURCES - localKeys.size).coerceAtLeast(1)
-        fun addRow(text: String) {
-            val ed = EditText(this).apply { setText(text); hint = "http://…/playlist.m3u"; setSingleLine() }
+        fun addRow(text: String): EditText {
+            val ed = EditText(this).apply {
+                setText(text)
+                hint = "http://…/playlist.m3u"
+                setSingleLine()
+                // адресный тип ввода: на экранной клавиатуре есть «/», «.» и «.com»
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            }
             val del = tvButton("✕")
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(ed, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(del, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             }
-            del.setOnClickListener { rows.removeView(row) }
+            // Удаление строки: порядок обхода пересобираем, фокус — в поле, вставшее на её место
+            // (в последней строке — в предыдущее поле, а не на кнопку «Отмена» под окном)
+            del.setOnClickListener {
+                val at = appDlgItems.indexOf(del)
+                rows.removeView(row)
+                appDlgNavRebuild?.invoke()
+                val fields = appDlgItems.filterIsInstance<EditText>()
+                val target = if (fields.isEmpty()) appDlgItems.lastOrNull()
+                else fields[(if (at < 0) 0 else at / 2).coerceAtMost(fields.size - 1)]
+                target?.post { if (appDlg != null) target.requestFocus() }
+            }
             rows.addView(row)
+            return ed
         }
         selectedList().filter { it !in localKeys }.ifEmpty { listOf("") }.take(maxUrls).forEach { addRow(it) }
-        showOverlayDialog(L.t("Ссылки на плейлисты (до 10)"), scroll, 240, true,
-            L.t("＋ Добавить ещё") to { if (rows.childCount < maxUrls) addRow("") },
+        showOverlayDialog(L.t("Ссылки на плейлисты (до 10)"), scroll, 420, true,
+            L.t("＋ Добавить ещё") to {
+                if (rows.childCount < maxUrls) {
+                    val ed = addRow("")
+                    // Новая строка должна попасть в обход пультом и сразу получить фокус:
+                    // иначе ↓ с крестика уводит на эту кнопку, а в поле не попасть
+                    appDlgNavRebuild?.invoke()
+                    ed.post { if (appDlg != null) ed.requestFocus() }
+                }
+            },
             L.t("Отмена") to { closeAppDlg() },
             L.t("Сохранить и загрузить") to {
                 val urls = (0 until rows.childCount).mapNotNull { i ->
