@@ -14,8 +14,10 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
@@ -23,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.Button
@@ -148,12 +151,13 @@ class MainActivity : Activity() {
     private lateinit var seekT: TextView
     private lateinit var seekL: TextView
     private lateinit var seekR: TextView
-    // левая полоса значков (обновление, настройки, архив, избранное, группы)
+    // левая полоса значков (обновление, настройки, архив, избранное, поиск, группы)
     private lateinit var rail: LinearLayout
     private lateinit var railUpd: TextView
     private lateinit var railSet: TextView
     private lateinit var railArc: TextView
     private lateinit var railFav: TextView
+    private lateinit var railFind: TextView
     private lateinit var railGrp: TextView
     private val categoryRail = ArrayList<TextView>()
     private var groupsOpen = false                             // развёрнут список групп рядом с каналами
@@ -173,6 +177,16 @@ class MainActivity : Activity() {
     private lateinit var btGlass: Button                       // переключатель стеклянного интерфейса
     private lateinit var btTvos: Button                        // переключатель анимаций tvOS («жидкое стекло»)
     private var query = ""                                     // текст поиска каналов
+    private lateinit var etFind: EditText                      // поле поиска в панели каналов
+    private lateinit var findBar: LinearLayout                 // строка поиска над списком каналов
+    private var findActive = false                             // открыт режим поиска
+    private var findPrevGrp: String? = null                    // группа, в которую вернуться после поиска
+    private var findPrevGroups = false                         // был ли развёрнут список групп до поиска
+    private val findRun = Runnable {   // живой фильтр с небольшой задержкой
+        if (!findActive) return@Runnable
+        renderChans()
+        if (shown.isNotEmpty() && chList.selectedItemPosition >= shown.size) chList.setSelection(shown.size - 1)
+    }
     private val history = ArrayList<String>()                  // история просмотра: Channel.okey, свежие первыми
     private val resume = LinkedHashMap<String, Long>()         // позиции в архиве: «okey@начало» -> мс
     private var arcOwner: Channel? = null                      // канал текущей архивной передачи
@@ -719,7 +733,10 @@ class MainActivity : Activity() {
             true
         }
         chList.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
-            if (pos < shown.size) { setZap(); playChan(shown[pos]); closePanels() }
+            if (pos < shown.size) {
+                setZap(); playChan(shown[pos]); closePanels()
+                if (findActive) finishFind()
+            }
         }
         // удержание OK на канале — в избранное / из избранного
         chList.onItemLongClickListener = AdapterView.OnItemLongClickListener { _, _, pos, _ ->
@@ -788,18 +805,52 @@ class MainActivity : Activity() {
         railSet = railBtn("⚙", L.t("Настройки")) { openSetup() }
         railArc = railBtn("↺", L.t("Архив")) { if (cur != null) openArch() else toast(L.t("Сначала выберите канал")) }
         railFav = railBtn("★", L.t("Избранное")) { selectGroup(G_FAV) }
+        railFind = railBtn("⌕", L.t("Поиск каналов")) { openFind() }
         railGrp = railBtn("☰", L.t("Группы каналов")) { toggleGroupsOpen() }
         rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Theme.deep)
             setPadding(dp(2), dp(16), dp(2), dp(16))
-            addView(railUpd); addView(railSet); addView(railArc); addView(railFav)
+            addView(railUpd); addView(railSet); addView(railArc); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
         }
         rebuildCategoryRail()
         chTitle.setTextColor(Color.WHITE); chTitle.setPadding(0, 0, 0, dp(10))
+        // поле поиска: живёт над заголовком списка и появляется только в режиме поиска
+        etFind = EditText(this).apply {
+            setSingleLine()
+            hint = L.t("Введите название канала")
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF667780.toInt())
+            background = focusBg(Theme.field, Theme.stroke, Theme.fieldFocus)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnFocusChangeListener { _, has -> if (has) setRailHint(null) }
+            setOnEditorActionListener { _, _, _ ->
+                hideKeyboard()
+                if (shown.isNotEmpty()) chList.requestFocus()
+                true
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (!findActive) return
+                    query = s?.toString()?.trim() ?: ""
+                    ui.removeCallbacks(findRun)
+                    ui.postDelayed(findRun, 120)
+                }
+            })
+        }
+        findBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(10))
+            addView(etFind, LinearLayout.LayoutParams(-1, -2))
+        }
         val lists = LinearLayout(this).apply {
             // при развёрнутых группах список каналов довольно узкий: панель больше не расширяется (половина экрана,
             // как и архив), поэтому группы занимают около трети ширины панели
@@ -809,6 +860,7 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(20), dp(12), dp(20))
+            addView(findBar)
             addView(chTitle)
             addView(lists, LinearLayout.LayoutParams(-1, 0, 1f))
         }
@@ -836,7 +888,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun railFocused() = (listOf(railUpd, railSet, railArc, railFav, railGrp) + categoryRail).any { it.isFocused }
+    private fun railFocused() = (listOf(railUpd, railSet, railArc, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
 
     private fun setRailHint(t: String?) { railHintText = t; refreshTitle() }
 
@@ -900,7 +952,7 @@ class MainActivity : Activity() {
         val head = when (grp) {
             // плейлист задан, но каналов ещё нет — идёт первая загрузка
             G_ALL -> if (chans.isEmpty() && !(prefs.getString("pl", "") ?: "").isEmpty()) L.t(G_LOADING) else L.t("Все каналы")
-            G_FIND -> L.f("Поиск «{0}»", query)
+            G_FIND -> if (query.isEmpty()) L.t("Поиск каналов") else L.f("Поиск «{0}» · {1}", query, shown.size)
             else -> groupName(grp)
         }
         chTitle.text = railHintText ?: head
@@ -914,6 +966,7 @@ class MainActivity : Activity() {
         styleRail(railSet, false)
         styleRail(railArc, false)
         styleRail(railFav, grp == G_FAV)
+        styleRail(railFind, findActive)
         categoryRail.forEachIndexed { i, v -> styleRail(v, categories.names().getOrNull(i) == grp) }
         styleRail(railGrp, groupsOpen || grp != G_FAV)
     }
@@ -927,8 +980,8 @@ class MainActivity : Activity() {
         names.forEachIndexed { index, name ->
             categoryRail += railBtn(icons[index % icons.size], name) { selectGroup(name) }
         }
-        rail.removeViews(4, rail.childCount - 5)
-        categoryRail.forEachIndexed { i, button -> rail.addView(button, 4 + i) }
+        rail.removeViews(5, (rail.childCount - 6).coerceAtLeast(0))
+        categoryRail.forEachIndexed { i, button -> rail.addView(button, 5 + i) }
         refreshRail()
     }
 
@@ -972,6 +1025,11 @@ class MainActivity : Activity() {
     }
 
     private fun toggleGroupsOpen() {
+        // из поиска ☰ сразу показывает группы, а не прячет их обратно
+        if (findActive) {
+            closeFind()
+            if (groupsOpen) return
+        }
         if (groupsOpen) { setGroupsOpen(false); railGrp.requestFocus(); return }
         val rows = groupRows()
         ad(grpList).active = grp
@@ -983,6 +1041,7 @@ class MainActivity : Activity() {
 
     /** Показывает каналы группы [g] (в том числе избранное), сворачивает список групп и переводит фокус на каналы. */
     private fun selectGroup(g: String) {
+        if (findActive) closeFind()
         grp = g
         prefs.edit().putString("lgrp", g).apply()
         setGroupsOpen(false)
@@ -1527,7 +1586,7 @@ class MainActivity : Activity() {
         renderChans()
         showPanel(chPanel)
         setRailHint(null)
-        if (openMode() == "groups") {
+        if (!findActive && openMode() == "groups") {
             // сразу панель групп и категорий: выбрали группу — показываются её каналы
             setGroupsOpen(true)
             grpList.setSelection(rows.indexOfFirst { it.key == grp }.coerceAtLeast(0))
@@ -1633,7 +1692,7 @@ class MainActivity : Activity() {
         shown = when {
             grp == G_FAV -> all.filter { isFav(it) }
             grp == G_HIST -> { val m = chans.associateBy { it.okey }; history.mapNotNull { m[it] } }
-            grp == G_FIND -> searchIn(all)
+            grp == G_FIND -> if (query.isEmpty()) all else searchIn(all)
             sk != null -> all.filter { it.src == sk && (srcGrp(grp).isEmpty() || it.group == srcGrp(grp)) }
             grp == G_ALL -> all.filter { !isHiddenChannel(it) }
             grp in categories.names() -> all.filter { categories.contains(grp, it.okey) }
@@ -2156,35 +2215,70 @@ class MainActivity : Activity() {
         if (q.isEmpty()) return emptyList()
         val nq = Iptv.norm(q)
         val lq = q.lowercase()
-        return all.filter { (nq.isNotEmpty() && Iptv.norm(it.name).contains(nq)) || it.name.lowercase().contains(lq) }
-    }
-
-    private fun openSearch() {
-        if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")); return }
-        val et = EditText(this).apply {
-            setSingleLine(); setText(query); setSelection(text.length)
-            hint = L.t("Название канала"); textSize = 20f
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setTextColor(Color.WHITE); setHintTextColor(0xFF667780.toInt())
-            setPadding(dp(24), dp(12), dp(24), dp(12))
+        return all.filter { c ->
+            (nq.isNotEmpty() && Iptv.norm(c.name).contains(nq)) || c.name.lowercase().contains(lq) ||
+                (nq.isNotEmpty() && Iptv.norm(c.group).contains(nq)) || c.group.lowercase().contains(lq)
         }
-        val d = android.app.AlertDialog.Builder(this, R.style.GlassDialog)
-            .setTitle(L.t("Поиск канала"))
-            .setView(et)
-            .setPositiveButton(L.t("Найти")) { _, _ -> doSearch(et.text.toString()) }
-            .setNegativeButton(L.t("Отмена"), null)
-            .create()
-        et.setOnEditorActionListener { _, _, _ -> d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.performClick(); true }
-        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        d.show()
     }
 
-    private fun doSearch(q: String) {
-        query = q.trim()
-        grp = if (query.isEmpty()) G_ALL else G_FIND
-        openChans()
-        if (query.isNotEmpty()) toast(if (shown.isEmpty()) L.f("Ничего не найдено: «{0}»", query) else L.f("Найдено: {0}", shown.size))
-        if (shown.isNotEmpty()) chList.requestFocus()
+    /** Открывает поиск каналов: значок ⌕ в главном меню, кнопка «Поиск» на пульте или пункт в настройках. */
+    private fun openSearch() = openFind()
+
+    private fun openFind() {
+        if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")); return }
+        if (chPanel.visibility != View.VISIBLE) openChans()
+        if (!findActive) {
+            findPrevGrp = grp
+            findPrevGroups = groupsOpen
+            findActive = true
+            findBar.visibility = View.VISIBLE
+            setGroupsOpen(false)
+            grp = G_FIND
+            query = ""
+            etFind.setText("")
+            renderChans()
+            if (shown.isNotEmpty()) chList.setSelection(0)
+        }
+        setRailHint(null)
+        refreshTitle()
+        refreshRail()
+        etFind.requestFocus()
+        // системная клавиатура: на приставке без неё поле всё равно можно заполнить её экранной раскладкой
+        etFind.postDelayed({
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(etFind, InputMethodManager.SHOW_IMPLICIT)
+        }, 200)
+    }
+
+    /** Закрывает поиск и возвращает группу, которая была до него. */
+    private fun closeFind() {
+        if (!findActive) return
+        finishFind()
+        renderChans()
+        setGroupsOpen(findPrevGroups)
+        refreshTitle()
+        if (findPrevGroups) grpList.requestFocus() else chList.requestFocus()
+    }
+
+    /** Сбрасывает режим поиска, не трогая список: нужен после выбора канала, когда панель уже закрывается. */
+    private fun finishFind() {
+        if (!findActive) return
+        findActive = false
+        ui.removeCallbacks(findRun)
+        hideKeyboard()
+        findBar.visibility = View.GONE
+        etFind.setText("")
+        query = ""
+        grp = findPrevGrp ?: G_ALL
+        if (grp == G_FIND || (grp != G_ALL && grp != G_FAV && grp != G_HIST && !validGroup(grp))) grp = G_ALL
+        setGroupsOpen(false)
+        refreshRail()
+    }
+
+    private fun hideKeyboard() {
+        if (!::etFind.isInitialized) return
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(etFind.windowToken, 0)
     }
 
     private val numRun = Runnable { commitNum() }
@@ -3357,7 +3451,9 @@ class MainActivity : Activity() {
         val startFav = sm == "fav" && ch.any { isFav(it) }
         // выбранная группа (категория или источник) сохраняется при обновлении списка, если она ещё существует
         val keepGrp = grp != G_ALL && grp != G_FAV && grp != G_HIST && grp != G_FIND && validGroup(grp)
-        if (!keepGrp || chans.isEmpty()) {
+        // поиск переживает обновление плейлиста; если каналов не осталось — выходим из него
+        if (findActive && chans.isEmpty()) closeFind()
+        if (!findActive && (!keepGrp || chans.isEmpty())) {
             grp = when {
                 startFav -> G_FAV
                 sm == "last" && (lg == G_FAV || lg == G_HIST || lg == G_ALL || validGroup(lg)) -> lg
@@ -3587,8 +3683,31 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            // режим поиска: «Назад» закрывает его, ↓/OK из поля — к результатам, ↑ с первого канала — обратно в поле
+            if (findActive) {
+                if (k == KeyEvent.KEYCODE_BACK) {
+                    if (e.action == KeyEvent.ACTION_UP) closeFind()
+                    return true
+                }
+                if (etFind.hasFocus()) {
+                    when (k) {
+                        KeyEvent.KEYCODE_DPAD_UP -> return true
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (e.action == KeyEvent.ACTION_DOWN && shown.isNotEmpty()) { hideKeyboard(); chList.requestFocus() }
+                            return true
+                        }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            if (e.action == KeyEvent.ACTION_DOWN) { hideKeyboard(); if (shown.isNotEmpty()) chList.requestFocus() }
+                            return true
+                        }
+                    }
+                }
+            }
             // ↑ на первом канале: не уводим фокус на левую полосу (настройки) — ничего не делаем
-            if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_UP && chList.selectedItemPosition <= 0) return true
+            if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_UP && chList.selectedItemPosition <= 0) {
+                if (findActive) etFind.requestFocus()
+                return true
+            }
             if (k == KeyEvent.KEYCODE_BACK) {
                 if (setup.visibility == View.VISIBLE && chans.isEmpty()) return super.dispatchKeyEvent(e)
                 if (e.action == KeyEvent.ACTION_UP) {
