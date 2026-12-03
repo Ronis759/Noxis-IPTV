@@ -3431,12 +3431,77 @@ class MainActivity : Activity() {
 
     /* ---------- загрузка данных ---------- */
     /**
+     * Переводит избранное, категории, свой порядок, историю, «продолжить» и последний канал
+     * со старого формата ключей («название#номер в общем списке») на устойчивые ключи каналов.
+     * Вызывается при каждой загрузке списка: ключи, которых сейчас нет, не трогаются и
+     * подхватятся, когда канал появится снова.
+     */
+    private fun migrateSavedKeys(ch: List<Channel>) {
+        if (ch.isEmpty()) return
+        val old = LinkedHashSet<String>()
+        prefs.getStringSet("fav", emptySet())?.let { old.addAll(it) }
+        for (n in prefs.getStringSet("cats", emptySet()) ?: emptySet())
+            prefs.getStringSet("cat:$n", emptySet())?.let { old.addAll(it) }
+        old.addAll(customOrder)
+        old.addAll(history)
+        resume.keys.mapTo(old) { resumeKey(it) }
+        for ((k, v) in prefs.all) {
+            if ((k == "lastk" || k.startsWith("lastk_")) && v is String && v.isNotEmpty()) old.add(v)
+        }
+        val map = Iptv.migrateKeys(old, ch)
+        if (map.isEmpty()) return
+
+        val favNow = prefs.getStringSet("fav", emptySet()) ?: emptySet()
+        val newFav = favNow.mapTo(LinkedHashSet()) { map[it] ?: it }
+        if (newFav != favNow) favs.replace(newFav)
+        categories.migrate(map)
+
+        val newOrder = customOrder.map { map[it] ?: it }.distinct()
+        if (newOrder != customOrder) { customOrder = newOrder.toMutableList(); saveOrder() }
+
+        val newHist = history.map { map[it] ?: it }.distinct()
+        if (newHist != history) {
+            history.clear(); history.addAll(newHist)
+            prefs.edit().putString("hist", history.joinToString("\n")).apply()
+        }
+
+        if (resume.isNotEmpty()) {
+            val nr = LinkedHashMap<String, Long>()
+            for ((k, v) in resume) {
+                val ok = resumeKey(k)
+                nr[(map[ok] ?: ok) + k.substring(ok.length)] = v
+            }
+            if (nr.keys != resume.keys) {
+                resume.clear(); resume.putAll(nr)
+                prefs.edit().putString("resume", resume.entries.joinToString("\n") { "${it.value}|${it.key}" }).apply()
+            }
+        }
+
+        val ed = prefs.edit()
+        var lastChanged = false
+        for ((k, v) in prefs.all.toList()) {
+            if ((k == "lastk" || k.startsWith("lastk_")) && v is String) {
+                val nv = map[v]
+                if (nv != null && nv != v) { ed.putString(k, nv); lastChanged = true }
+            }
+        }
+        if (lastChanged) ed.apply()
+    }
+
+    /** Ключ канала из записи «продолжить просмотр»: «окей@начало» -> «окей». */
+    private fun resumeKey(k: String): String {
+        val i = k.lastIndexOf('@')
+        return if (i > 0 && k.substring(i + 1).toLongOrNull() != null) k.substring(0, i) else k
+    }
+
+    /**
      * Показывает каналы: группа при запуске, текущий канал, значки меню. Вызывать из потока интерфейса.
      * [quiet] — канал уже играет: не перезапускать звук и не сбрасывать позицию в списке
      * (копия плейлиста показана сразу, а свежий список доехал секундой позже).
      */
     private fun applyChannels(ch: List<Channel>, msg: String, quiet: Boolean = false) {
         chans = ch
+        migrateSavedKeys(ch)
         groups = ch.map { it.group }.distinct()
         // источники для списка групп: только те, у которых есть каналы
         val keys = ch.map { it.src }.filter { it.isNotEmpty() }.distinct()
@@ -3523,7 +3588,7 @@ class MainActivity : Activity() {
                     if (cached.isNotEmpty()) {
                         cachedChannels = cached.flatMap { (k, ld) ->
                             ld.list.ch.map { c -> c.apply { src = k; srcName = sourceName(k) } }
-                        }.mapIndexed { i, c -> c.apply { okey = "$name#$i" } }
+                        }.let { Iptv.assignKeys(it) }
                         val cachedEpgUrl = cached.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
                         runOnUiThread {
                             if (gen != loadGen || isFinishing || isDestroyed || chans.isNotEmpty()) return@runOnUiThread
@@ -3543,7 +3608,7 @@ class MainActivity : Activity() {
                 if (loaded.isEmpty()) throw IOException(L.t("не удалось загрузить плейлисты"))
                 val channels = loaded.flatMap { (k, ld) ->
                     ld.list.ch.map { c -> c.apply { src = k; srcName = sourceName(k) } }
-                }.mapIndexed { i, c -> c.apply { okey = "$name#$i" } }
+                }.let { Iptv.assignKeys(it) }
                 val epgUrl = loaded.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
                 val fromCache = loaded.any { it.second.fromCache }
                 val failed = srcKeys.size - loaded.size

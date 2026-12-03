@@ -58,5 +58,22 @@ class ChannelCategories(
         return added
     }
 
+    /** Переводит ключи каналов при смене их формата: [mapping] старый -> новый. */
+    fun migrate(mapping: Map<String, String>): Boolean {
+        if (mapping.isEmpty()) return false
+        var changed = false
+        for (name in data.keys.toList()) {
+            val next = LinkedHashSet<String>()
+            for (k in data[name]!!) {
+                val n = mapping[k]
+                if (n != null && n != k) changed = true
+                next.add(n ?: k)
+            }
+            data[name] = next
+        }
+        if (changed) persist()
+        return changed
+    }
+
     private fun persist() = save(data.mapValues { it.value.toSet() })
 }

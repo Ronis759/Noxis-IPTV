@@ -264,6 +264,55 @@ object Iptv {
         return Playlist(out, (head["url-tvg"] ?: head["x-tvg-url"] ?: "").split(",")[0].trim())
     }
 
+    /**
+     * Устойчивые ключи каналов: по названию, у одинаковых названий — «#2», «#3»…
+     * Порядок каналов в плейлисте на ключ не влияет, поэтому избранное, категории и история
+     * переживают обновление плейлиста. Раньше ключ включал номер канала в общем списке
+     * («название#5»), и после любой перестановки каналов сохранённые данные «терялись».
+     */
+    fun assignKeys(chs: List<Channel>): List<Channel> {
+        val used = HashSet<String>()
+        val count = HashMap<String, Int>()
+        for (c in chs) {
+            var n = count[c.name] ?: 0
+            var key: String
+            do {
+                n++
+                key = if (n == 1) c.name else c.name + "#" + n
+            } while (!used.add(key))
+            count[c.name] = n
+            c.okey = key
+        }
+        return chs
+    }
+
+    /**
+     * Переводит сохранённые ключи каналов на устойчивые ([assignKeys]).
+     * Понимает прежний формат «название#номер в общем списке» и голое название.
+     * Одноимённые каналы получают ключи по порядку, чтобы дубли не сливались в один.
+     * В результат попадают только найденные каналы: ключи, которых сейчас нет в списке,
+     * остаются как есть — канал может вернуться в следующем плейлисте.
+     */
+    fun migrateKeys(old: Collection<String>, chs: List<Channel>): Map<String, String> {
+        val stable = chs.mapTo(HashSet()) { it.okey }
+        val res = HashMap<String, String>()
+        val todo = LinkedHashMap<String, MutableList<String>>()
+        for (k in old) {
+            if (k in stable) continue   // уже устойчивый ключ
+            val cut = k.lastIndexOf('#')
+            val name = if (cut > 0 && k.substring(cut + 1).toIntOrNull() != null) k.substring(0, cut) else k
+            todo.getOrPut(name) { ArrayList() }.add(k)
+        }
+        for ((name, keys) in todo) {
+            val targets = chs.filter { it.name == name }
+            if (targets.isEmpty()) continue
+            // старые номера — по возрастанию: так дубли сохраняют порядок
+            val sorted = keys.sortedWith(compareBy({ it.substringAfterLast('#').toIntOrNull() ?: -1 }, { it }))
+            sorted.forEachIndexed { i, k -> targets.getOrNull(i)?.let { res[k] = it.okey } }
+        }
+        return res
+    }
+
     private val EXTINF_HEAD = Regex("""^#EXTINF:(?:[^,"]|"[^"]*")*,""")
     private val FILL = Regex("""\$?\{(\w+)\}""")
 

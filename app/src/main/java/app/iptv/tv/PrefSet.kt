@@ -16,6 +16,13 @@ class PrefSet(initial: Set<String>, private val save: (Set<String>) -> Unit) {
         save(HashSet(set))
     }
 
+    /** Заменяет всё содержимое (например, при миграции ключей каналов) и сохраняет. */
+    fun replace(values: Set<String>) {
+        set.clear()
+        set.addAll(values)
+        save(HashSet(set))
+    }
+
     /** Добавляет или убирает [s]; true — теперь элемент в наборе. */
     fun toggle(s: String): Boolean {
         val now = set.add(s)
