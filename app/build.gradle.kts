@@ -15,9 +15,9 @@ android {
         applicationId = "app.iptv.tv"
         minSdk = 21
         targetSdk = 35
-        // В GitHub Actions versionCode растёт с каждым запуском, локально = 98
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 98
-        versionName = "2.9.33"
+        // В GitHub Actions versionCode растёт с каждым запуском, локально = 101
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 102
+        versionName = "2.9.36"
         // Автообновление имеет смысл только у сборки, подписанной постоянным ключом (иначе Android не установит новую версию поверх)
         buildConfigField("boolean", "UPDATES_ENABLED", hasReleaseKey.toString())
     }
@@ -60,6 +60,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.8.0")
     // Программный декодер AC3/EAC3 (FFmpeg) для Media3 1.8.0: системный на части приставок не даёт звук
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
+    // QR-код в окне «Добавить по коду»: рисуем сами, без Android-зависимостей библиотеки
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     // kxml2 — тот же разборщик XML, что android.util.Xml подставляет на устройстве: разбор XMLTV проверяется в обычном JVM-тесте
     testImplementation("net.sf.kxml:kxml2:2.3.0")
