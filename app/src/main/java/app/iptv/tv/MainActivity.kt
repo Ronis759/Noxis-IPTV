@@ -120,6 +120,14 @@ class MainActivity : Activity() {
     private lateinit var btOpenPlaylist: Button
     private lateinit var btFileSrc: Button
     private lateinit var btUrlSrc: Button
+    private lateinit var btCodeSrc: Button
+    /** Код передачи с телефона: пока не null — опрашиваем Firebase. */
+    @Volatile private var codePollCode: String? = null
+    private var codePollStart = 0L
+    private var codeStatus: TextView? = null
+    private val codePoll = object : Runnable {
+        override fun run() = pollCode()
+    }
     private var pendingLocalPlaylistName = ""
     private var pendingLocalPlaylistKey = ""
     /** Подключённые источники (для списка групп) и раскрытые в нём источники. */
@@ -1143,6 +1151,9 @@ class MainActivity : Activity() {
         btUrlSrc = small(tvButton(L.t("Ссылка на плейлист"))).apply {
             setOnClickListener { showUrlsDialog() }
         }
+        btCodeSrc = small(tvButton(L.t("Добавить по коду"))).apply {
+            setOnClickListener { showCodeDialog() }
+        }
         btServer = small(tvButton(L.t("Выбрать из списка серверов"))).apply {
             setOnClickListener { showServersDialog() }
         }
@@ -1436,7 +1447,7 @@ class MainActivity : Activity() {
         tab(L.t("Источники")) {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
             addView(btOpenPlaylist)
-            addView(btFileSrc); addView(btUrlSrc); addView(btServer)
+            addView(btFileSrc); addView(btUrlSrc); addView(btCodeSrc); addView(btServer)
             addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
             addView(btReload)
             addView(btApply)
@@ -2951,10 +2962,14 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Закрыть собственное окно источников. */
+    /** Закрыть собственное окно источников. Незавершённый код передачи тоже убираем. */
     private fun closeAppDlg() {
         val o = appDlg
+        val code = codePollCode
+        stopCodePoll()
+        codeStatus = null
         if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null }
+        if (code != null) Thread { TransferCode.remove(code) }.start()
     }
 
     /** «Ссылка на плейлист»: до 10 ссылок в одном окне. */
@@ -3018,6 +3033,155 @@ class MainActivity : Activity() {
                     loadAll(false)
                 }
             })
+    }
+
+    /* ---------- передача плейлистов с телефона по коду ---------- */
+
+    /** «Добавить по коду»: показываем код и QR, ждём, пока телефон пришлёт плейлист. */
+    private fun showCodeDialog() {
+        if (selectedList().size >= MAX_SOURCES) {
+            toast(L.t("Можно добавить не больше 10 источников"))
+            return
+        }
+        val code = TransferCode.newCode()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        box.addView(TextView(this).apply {
+            text = code
+            textSize = 40f
+            setTextColor(Theme.accent)
+            gravity = Gravity.CENTER
+            letterSpacing = 0.18f
+            setPadding(0, dp(4), 0, dp(10))
+        })
+        // Белая подложка QR: на тёмной теме сканер не увидит чёрные модули
+        Qr.bitmap(TransferCode.pageUrl(code), dp(180))?.let { bmp ->
+            box.addView(ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(dp(190), dp(190)))
+        }
+        box.addView(TextView(this).apply {
+            text = L.f("Откройте на телефоне: {0}", TransferCode.PAGE)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        })
+        box.addView(TextView(this).apply {
+            text = L.t("Введите код и отправьте ссылку на плейлист. Код действует 10 минут.")
+            textSize = 13f
+            setTextColor(Theme.gray)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        val status = TextView(this).apply {
+            text = L.t("Создаю код…")
+            textSize = 14f
+            setTextColor(Theme.accent)
+            gravity = Gravity.CENTER
+        }
+        box.addView(status)
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
+        showOverlayDialog(L.t("Плейлист по коду"), scroll, 380, false,
+            L.t("Отмена") to { closeAppDlg() })
+        codeStatus = status
+        codePollCode = code
+        codePollStart = System.currentTimeMillis()
+        Thread {
+            try {
+                TransferCode.create(code)
+                ui.post {
+                    if (codePollCode == code) {
+                        codeStatus?.text = L.t("Жду отправки с телефона…")
+                        ui.postDelayed(codePoll, 0)
+                    } else {
+                        // окно уже закрыли — временная ветка больше не нужна
+                        Thread { TransferCode.remove(code) }.start()
+                    }
+                }
+            } catch (e: Exception) {
+                val why = e.message ?: L.t("Не удалось создать код. Проверьте интернет.")
+                ui.post {
+                    if (codePollCode == code) {
+                        stopCodePoll()
+                        codeStatus?.text = why
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Один шаг опроса Firebase: раз в 2 секунды, пока не истечёт срок или не придут плейлисты. */
+    private fun pollCode() {
+        val code = codePollCode ?: return
+        if (isFinishing || isDestroyed || !isCurrent() || appDlg == null) {
+            stopCodePoll()
+            return
+        }
+        if (System.currentTimeMillis() - codePollStart > TransferCode.TTL_MS) {
+            codeStatus?.text = L.t("Код истёк. Закройте окно и попробуйте снова.")
+            stopCodePoll()
+            Thread { TransferCode.remove(code) }.start()
+            return
+        }
+        Thread {
+            var state: TransferCode.State? = null
+            var why: String? = null
+            try {
+                state = TransferCode.fetch(code)
+            } catch (e: Exception) {
+                why = e.message
+            }
+            ui.post {
+                if (codePollCode != code) return@post
+                val st = state
+                when {
+                    why != null -> codeStatus?.text = L.t("Нет связи с облаком. Проверяем ещё…")
+                    st is TransferCode.State.Ready -> {
+                        stopCodePoll()
+                        onCodeReady(code, st.items)
+                    }
+                    st is TransferCode.State.Missing -> {
+                        codeStatus?.text = L.t("Код не найден. Закройте окно и попробуйте снова.")
+                        stopCodePoll()
+                    }
+                    else -> codeStatus?.text = L.t("Жду отправки с телефона…")
+                }
+            }
+        }.start()
+        ui.postDelayed(codePoll, 2000)
+    }
+
+    /** Телефон прислал плейлисты: добавляем новые, сохраняем имена и загружаем каналы. */
+    private fun onCodeReady(code: String, items: List<TransferCode.Item>) {
+        Thread { TransferCode.remove(code) }.start()
+        closeAppDlg()
+        val add = TransferCode.prepare(items, selectedList())
+        if (add.isEmpty()) {
+            toast(L.t("Плейлист уже добавлен"))
+            return
+        }
+        var added = 0
+        for (it in add) {
+            if (!addSource(it.url)) continue
+            savePlaylist(it.name.ifBlank { L.t("Плейлист по коду") }, it.url, "")
+            added++
+        }
+        if (added == 0) {
+            toast(L.t("Плейлист уже добавлен"))
+            return
+        }
+        toast(if (added == 1) L.t("Плейлист добавлен") else L.f("Плейлистов добавлено: {0}", added))
+        loadAll(false)
+    }
+
+    /** Останавливает опрос. Временную ветку удаляет вызывающий код. */
+    private fun stopCodePoll() {
+        codePollCode = null
+        ui.removeCallbacks(codePoll)
     }
 
     /** «Выбрать из списка серверов»: открыть файл или посмотреть сохранённые серверы. */

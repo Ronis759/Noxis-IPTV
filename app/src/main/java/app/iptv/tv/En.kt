@@ -404,5 +404,20 @@ object En {
         "Файл: по строке «Название | ссылка | адрес программы». Подходит server_IPTV.txt и старый servers.txt." to "File: one line per server - Name | link | guide address. server_IPTV.txt and the old servers.txt both work.",
         "Удалить" to "Delete",
         "Архив для этого канала недоступен" to "Archive is not available for this channel",
+        // передача плейлистов с телефона по коду
+        "Добавить по коду" to "Add by code",
+        "Плейлист по коду" to "Playlist by code",
+        "Откройте на телефоне: {0}" to "Open on your phone: {0}",
+        "Введите код и отправьте ссылку на плейлист. Код действует 10 минут." to "Enter the code and send a playlist link. The code is valid for 10 minutes.",
+        "Создаю код…" to "Creating a code…",
+        "Жду отправки с телефона…" to "Waiting for your phone…",
+        "Код истёк. Закройте окно и попробуйте снова." to "The code has expired. Close the window and try again.",
+        "Нет связи с облаком. Проверяем ещё…" to "No connection to the cloud. Still checking…",
+        "Код не найден. Закройте окно и попробуйте снова." to "Code not found. Close the window and try again.",
+        "Плейлистов добавлено: {0}" to "Playlists added: {0}",
+        "Не удалось создать код. Проверьте интернет." to "Could not create a code. Check your internet connection.",
+        "Облако отклонило код (код {0})" to "The cloud rejected the code (code {0})",
+        "Данные с телефона повреждены" to "The data from the phone is corrupted",
+        "Данные с телефона слишком большие" to "The data from the phone is too large",
     )
 }
