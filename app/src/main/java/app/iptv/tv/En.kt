@@ -378,10 +378,7 @@ object En {
         "Программа передач" to "TV guide",
         "Программа передач (необязательно)" to "TV guide (optional)",
         "Ссылка XMLTV" to "XMLTV link",
-        "Применить ссылку EPG" to "Apply the EPG link",
-        "Часовой пояс телепрограммы" to "Guide time zone",
         "Часовой пояс, часов от UTC" to "Time zone, hours from UTC",
-        "Применить часовой пояс" to "Apply the time zone",
         // источники: файл, ссылки, список серверов
         "Текущий источник" to "Current source",
         "Выбрать из файла (M3U)" to "Choose an M3U file",

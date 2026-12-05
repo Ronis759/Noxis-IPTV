@@ -127,7 +127,6 @@ class MainActivity : Activity() {
     private var multiSrc = false
     private val srcOpen = HashSet<String>()
     private lateinit var btEpgSection: Button
-    private lateinit var btTzSection: Button
     private lateinit var btEpg: Button
     // --- Новое меню настроек: левые табы (ELARA-style) ---
     private lateinit var setupTabs: LinearLayout
@@ -1183,28 +1182,23 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // «Программа передач (необязательно)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
         val epgBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             addView(label(L.t("Ссылка XMLTV"))); addView(etEpg)
-            addView(small(tvButton(L.t("Применить ссылку EPG"))).apply {
+            addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
+            addView(small(tvButton(L.t("Применить"))).apply {
+                gravity = Gravity.CENTER
                 setOnClickListener {
-                    prefs.edit().putString("epg", etEpg.text.toString().trim()).apply()
-                    applySource()
+                    when (applySource()) {
+                        2 -> closePanels()
+                        0 -> toast(L.t("Изменений нет"))
+                        else -> {}
+                    }
                 }
             })
             addView(btEpg)
-        }
-        val tzBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
-            addView(small(tvButton(L.t("Применить часовой пояс"))).apply {
-                setOnClickListener {
-                    prefs.edit().putInt("tzm", Tz.parse(etTz.text.toString())).apply()
-                    applySource()
-                }
-            })
         }
         btEpgSection = small(tvButton("")).apply {
             text = "▸  " + L.t("Программа передач (необязательно)")
@@ -1213,35 +1207,12 @@ class MainActivity : Activity() {
                 val open = epgBox.visibility != View.VISIBLE
                 val hadFocus = epgBox.hasFocus()
                 epgBox.visibility = if (open) View.VISIBLE else View.GONE
-                if (open) {
-                    tzBox.visibility = View.GONE
-                    btTzSection.text = "▸  " + L.t("Часовой пояс телепрограммы")
-                    etEpg.post { etEpg.requestFocus() }
-                } else if (hadFocus) requestFocus()
+                if (open) etEpg.post { etEpg.requestFocus() } else if (hadFocus) requestFocus()
                 text = (if (open) "▾  " else "▸  ") + L.t("Программа передач (необязательно)")
             }
             setOnKeyListener { _, k, e ->
                 if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
                     epgBox.visibility == View.VISIBLE) { etEpg.requestFocus(); true } else false
-            }
-        }
-        btTzSection = small(tvButton("")).apply {
-            text = "▸  " + L.t("Часовой пояс телепрограммы")
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setOnClickListener {
-                val open = tzBox.visibility != View.VISIBLE
-                val hadFocus = tzBox.hasFocus()
-                tzBox.visibility = if (open) View.VISIBLE else View.GONE
-                if (open) {
-                    epgBox.visibility = View.GONE
-                    btEpgSection.text = "▸  " + L.t("Программа передач (необязательно)")
-                    etTz.post { etTz.requestFocus() }
-                } else if (hadFocus) requestFocus()
-                text = (if (open) "▾  " else "▸  ") + L.t("Часовой пояс телепрограммы")
-            }
-            setOnKeyListener { _, k, e ->
-                if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
-                    tzBox.visibility == View.VISIBLE) { etTz.requestFocus(); true } else false
             }
         }
 
@@ -1467,7 +1438,6 @@ class MainActivity : Activity() {
             addView(btOpenPlaylist)
             addView(btFileSrc); addView(btUrlSrc); addView(btServer)
             addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
-            addView(btTzSection); addView(tzBox, LinearLayout.LayoutParams(-1, -2))
             addView(btReload)
             addView(btApply)
         }
