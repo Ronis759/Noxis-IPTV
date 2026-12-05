@@ -1228,7 +1228,6 @@ class MainActivity : Activity() {
             }
         }
         val btSound = small(tvButton(L.t("♫ Звук, субтитры, формат"))).apply { setOnClickListener { openPlayerOptions() } }
-        val btFindCh = small(tvButton(L.t("⌕ Поиск канала…"))).apply { setOnClickListener { openSearch() } }
         btOk = small(tvButton("")).apply {
             setOnClickListener {
                 val opts = listOf(L.t("список каналов"), L.t("инфобар канала (повторное OK — описание передачи)"))
@@ -1447,7 +1446,7 @@ class MainActivity : Activity() {
 
         // Tab 1: Воспроизведение
         tab(L.t("Воспроизведение")) {
-            addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh)
+            addView(btType); addView(btOk); addView(btZap); addView(btSound)
         }
 
         // Tab 2: Оформление
