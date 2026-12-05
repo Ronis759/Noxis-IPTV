@@ -3150,9 +3150,10 @@ class MainActivity : Activity() {
                     }
                     else -> codeStatus?.text = L.t("Жду отправки с телефона…")
                 }
+                // следующий шаг — только после ответа, чтобы запросы не наслаивались на медленной сети
+                if (codePollCode == code) ui.postDelayed(codePoll, 2000)
             }
         }.start()
-        ui.postDelayed(codePoll, 2000)
     }
 
     /** Телефон прислал плейлисты: добавляем новые, сохраняем имена и загружаем каналы. */
