@@ -1,10 +1,13 @@
 package app.iptv.tv
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.util.Base64
 import java.util.Random
 
 class CloudBackupTest {
@@ -47,15 +50,56 @@ class CloudBackupTest {
     }
 
     @Test fun body_means_no_copy_for_null_and_empty() {
-        assertNull(CloudBackup.body(null))
-        assertNull(CloudBackup.body(""))
-        assertNull(CloudBackup.body("   "))
-        assertNull(CloudBackup.body("null"))
-        assertNull(CloudBackup.body(" null \n"))
+        assertNull(CloudBackup.unwrap(null))
+        assertNull(CloudBackup.unwrap(""))
+        assertNull(CloudBackup.unwrap("   "))
+        assertNull(CloudBackup.unwrap("null"))
+        assertNull(CloudBackup.unwrap(" null \n"))
     }
 
-    @Test fun body_returns_settings_text() {
-        val json = "{\n  \"format\": \"noxis-iptv-settings\",\n  \"settings\": {}\n}"
-        assertEquals(json, CloudBackup.body("  $json \n"))
+    @Test fun base64_matches_java_implementation() {
+        val rnd = Random(123)
+        for (len in 0..40) {
+            val b = ByteArray(len)
+            rnd.nextBytes(b)
+            assertEquals(Base64.getEncoder().encodeToString(b), CloudBackup.encode(b))
+            assertArrayEquals(b, CloudBackup.decode(CloudBackup.encode(b)))
+        }
+        val text = "Сервер «1» #2 . / \\ \"кавычки\"\nвторая строка"
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        assertEquals(Base64.getEncoder().encodeToString(bytes), CloudBackup.encode(bytes))
+        assertEquals(text, String(CloudBackup.decode(CloudBackup.encode(bytes)), Charsets.UTF_8))
+    }
+
+    @Test fun decode_rejects_broken_base64() {
+        for (bad in listOf("abc", "ab=c", "a===", "ab$=", "!!!!")) {
+            try {
+                CloudBackup.decode(bad)
+                fail("должно быть исключение для $bad")
+            } catch (e: IllegalArgumentException) { /* ожидаемо */ }
+        }
+    }
+
+    @Test fun wrap_and_unwrap_keep_settings_untouched() {
+        // именно эти символы Firebase не принимает в ключах: # . / — теперь они внутри строки
+        val json = "{\n  \"format\": \"noxis-iptv-settings\",\n  \"settings\": {\n" +
+            "    \"cat:Кино HD #2\": [\"a\"],\n    \"cat:Спорт.HD\": [\"b\"],\n    \"cat:18+/xx\": [\"c\"],\n" +
+            "    \"srvn\": \"Сервер \\\"1\\\"\",\n    \"order\": \"A\\nБ\\nC\"\n  }\n}\n"
+        val wrapped = CloudBackup.wrap(json)
+        assertTrue(wrapped.startsWith("{\"data\":\""))
+        assertTrue(wrapped.endsWith("\"}"))
+        assertTrue(wrapped.indexOf('#') < 0 && wrapped.indexOf('.') < 0)   // символов, запрещённых Firebase, нет
+        assertEquals(json, CloudBackup.unwrap(wrapped))
+    }
+
+    @Test fun unwrap_reads_old_object_copies() {
+        val old = "{\"format\":\"noxis-iptv-settings\",\"settings\":{\"pl\":\"local\"}}"
+        assertEquals(old, CloudBackup.unwrap(old))
+    }
+
+    @Test fun unwrap_survives_whitespace_around_wrapper() {
+        val json = "{\"format\":\"x\"}"
+        val wrapped = "  " + CloudBackup.wrap(json) + " \n"
+        assertEquals(json, CloudBackup.unwrap(wrapped))
     }
 }
