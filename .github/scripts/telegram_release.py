@@ -153,6 +153,7 @@ def main() -> None:
     caption = "\n".join(lines)
     if len(caption) > CAPTION_LIMIT:
         caption = caption[: CAPTION_LIMIT - 3].rsplit("\n", 1)[0] + "…"
+    buttons_text = "Скачать обновление или посмотреть на сайте:"
 
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not chat_id:
@@ -192,8 +193,8 @@ def main() -> None:
     # кнопки к альбому Telegram не прикрепляет — ставим их отдельным ответом на альбом
     if ids:
         api("sendMessage", {
-            "chat_id": chat_id, "text": f"Noxis IPTV {esc(ver)} — {esc(tag)}",
-            "parse_mode": "HTML", "disable_web_page_preview": True, "reply_markup": buttons,
+            "chat_id": chat_id, "text": esc(buttons_text),
+            "disable_web_page_preview": True, "reply_markup": buttons,
             "reply_to_message_id": ids[0], "allow_sending_without_reply": True, **extra,
         })
 
