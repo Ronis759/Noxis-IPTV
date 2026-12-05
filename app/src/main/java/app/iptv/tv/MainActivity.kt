@@ -1340,10 +1340,10 @@ class MainActivity : Activity() {
 
         // ----- Стекло: экран пересоздаётся, чтобы фоны и анимации перестроились -----
         btGlass = small(tvButton(glassLabel())).apply {
-            setOnClickListener { toggleGlass() }
+            setOnClickListener { chooseGlass() }
         }
         btTvos = small(tvButton(tvosLabel())).apply {
-            setOnClickListener { toggleTvos() }
+            setOnClickListener { chooseTvos() }
         }
 
         // ----- Группы каналов: нажатие — показать / скрыть -----
@@ -2204,6 +2204,32 @@ class MainActivity : Activity() {
         prefs.edit().putBoolean("tvos", !LiquidGlass.enabled).putBoolean("reopen", true).apply()
         Session.keep = true
         recreate()
+    }
+
+    /** Выбор стеклянного интерфейса: как у остальных пунктов — отдельное окно со списком. */
+    private fun chooseGlass() {
+        showChoice(L.t("Стеклянный интерфейс"), listOf(L.t("Вкл"), L.t("Выкл")), if (Glass.on) 0 else 1) { w ->
+            val on = (w == 0)
+            if (on != Glass.on) {
+                persistSetup()
+                prefs.edit().putBoolean("glass", on).putBoolean("reopen", true).apply()
+                Session.keep = true
+                recreate()
+            }
+        }
+    }
+
+    /** Выбор анимаций tvOS: как у остальных пунктов — отдельное окно со списком. */
+    private fun chooseTvos() {
+        showChoice(L.t("Анимации tvOS («жидкое стекло»)"), listOf(L.t("Вкл"), L.t("Выкл")), if (LiquidGlass.enabled) 0 else 1) { w ->
+            val on = (w == 0)
+            if (on != LiquidGlass.enabled) {
+                persistSetup()
+                prefs.edit().putBoolean("tvos", on).putBoolean("reopen", true).apply()
+                Session.keep = true
+                recreate()
+            }
+        }
     }
 
     /**
