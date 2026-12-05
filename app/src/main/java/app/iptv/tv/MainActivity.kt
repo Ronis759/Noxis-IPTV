@@ -3176,6 +3176,7 @@ class MainActivity : Activity() {
             return
         }
         toast(if (added == 1) L.t("Плейлист добавлен") else L.f("Плейлистов добавлено: {0}", added))
+        closePanels()
         loadAll(false)
     }
 
