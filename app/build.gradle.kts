@@ -59,7 +59,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     // Программный декодер AC3/EAC3 (FFmpeg) для Media3 1.8.0: системный на части приставок не даёт звук
-    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+")
     testImplementation("junit:junit:4.13.2")
     // kxml2 — тот же разборщик XML, что android.util.Xml подставляет на устройстве: разбор XMLTV проверяется в обычном JVM-тесте
     testImplementation("net.sf.kxml:kxml2:2.3.0")
