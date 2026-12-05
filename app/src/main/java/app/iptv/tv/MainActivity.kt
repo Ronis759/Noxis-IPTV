@@ -63,8 +63,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Коды запросов выбора файла: 7 — плейлист или список серверов, 8 — сохранить настройки, 9 — восстановить настройки, 11 — server_IPTV.txt. */
-private const val RC_EXPORT = 8
+/** Коды запросов выбора файла: 7 — плейлист или список серверов, 9 — восстановить настройки, 11 — server_IPTV.txt. */
 private const val RC_IMPORT = 9
 private const val RC_PERM = 10
 private const val RC_SERVERS = 11
@@ -99,7 +98,7 @@ class MainActivity : Activity() {
     private lateinit var toastTv: TextView
     private lateinit var chPanel: LinearLayout
     private lateinit var arPanel: LinearLayout
-    private lateinit var setup: ScrollView
+    private lateinit var setup: View
     private lateinit var grpList: ListView
     private lateinit var chList: ListView
     private lateinit var progList: ListView
@@ -127,15 +126,15 @@ class MainActivity : Activity() {
     private var sources: List<Source> = emptyList()
     private var multiSrc = false
     private val srcOpen = HashSet<String>()
-    private lateinit var btAdv: Button
-    private lateinit var advBox: LinearLayout
     private lateinit var btEpgSection: Button
     private lateinit var btTzSection: Button
     private lateinit var btEpg: Button
-    // раскрывающиеся разделы настроек: заголовок-кнопка и тело раздела
-    private val secTitles = ArrayList<String>()
-    private val secHeads = ArrayList<Button>()
-    private val secBodies = ArrayList<LinearLayout>()
+    // --- Новое меню настроек: левые табы (ELARA-style) ---
+    private lateinit var setupTabs: LinearLayout
+    private lateinit var setupTabsContent: LinearLayout
+    private lateinit var setupTabButtons: MutableList<Button>
+    private lateinit var setupTabPanels: MutableList<LinearLayout>
+    private var setupTabSelected = 0
     private val keyBtnsLong = ArrayList<Button>()   // кнопки «Долгое нажатие» в разделе «Кнопки пульта»
     private val keyBtns = ArrayList<Button>()   // кнопки раздела «Кнопки пульта» (подписи обновляются при сбросе)
     private var srvBackToSetup = false   // панель серверов открыта из настроек (Назад вернёт туда)
@@ -423,7 +422,7 @@ class MainActivity : Activity() {
             val i = ln.indexOf('|')
             if (i > 0) ln.substring(0, i).toLongOrNull()?.let { resume[ln.substring(i + 1)] = it }
         }
-        panelDim = prefs.getInt("dim", 50).coerceIn(DIM_MIN, 100)
+        panelDim = prefs.getInt("dim", 70).coerceIn(DIM_MIN, 100)
         repo = Repository(this, prefs)
         updates = UpdateFlow(this, prefs, { toast(it) }) { runOnUiThread { refreshRail(); refreshUpdateUi() } }
         // commit(): при обновлении приложения установчик убивает процесс, и асинхронная запись (apply) может не успеть —
@@ -1126,42 +1125,9 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(4), dp(14), dp(4))
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(6)
         }
-        // раскрывающийся раздел: заголовок-кнопка (OK или ►/◄) и скрытое по умолчанию тело
-        val sectionsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun section(title: String, build: LinearLayout.() -> Unit) {
-            val i = secTitles.size
-            val body = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = cardBg()
-                setPadding(dp(16), dp(8), dp(16), dp(14))
-                visibility = View.GONE
-                build()
-            }
-            val head = tvButton("▸  $title").apply {
-                setOnClickListener { showSection(i, secBodies[i].visibility != View.VISIBLE) }
-                setOnKeyListener { _, k, e ->
-                    if (e.action == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_RIGHT || k == KeyEvent.KEYCODE_DPAD_LEFT)) {
-                        showSection(i, k == KeyEvent.KEYCODE_DPAD_RIGHT)
-                        true
-                    } else false
-                }
-            }
-            secTitles.add(title); secHeads.add(head); secBodies.add(body)
-            sectionsBox.addView(head, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (i == 0) 0 else 8) })
-            sectionsBox.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        fun gap() = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(14)).apply { topMargin = dp(14) }
         }
-        // несколько кнопок в одну строку
-        fun row(vararg bs: Button) = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            bs.forEachIndexed { i, b ->
-                b.gravity = Gravity.CENTER
-                addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    topMargin = dp(6)
-                    if (i > 0) leftMargin = dp(8)
-                })
-            }
-        }
-        fun gap() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
 
         etPl = field("http://…/playlist.m3u")
         etEpg = field(L.t("пусто = адрес из плейлиста (url-tvg)"))
@@ -1250,7 +1216,6 @@ class MainActivity : Activity() {
                 if (open) {
                     tzBox.visibility = View.GONE
                     btTzSection.text = "▸  " + L.t("Часовой пояс телепрограммы")
-                    // поле и есть смысл этого блока — сразу ставим в него фокус
                     etEpg.post { etEpg.requestFocus() }
                 } else if (hadFocus) requestFocus()
                 text = (if (open) "▾  " else "▸  ") + L.t("Программа передач (необязательно)")
@@ -1279,70 +1244,77 @@ class MainActivity : Activity() {
                     tzBox.visibility == View.VISIBLE) { etTz.requestFocus(); true } else false
             }
         }
-        advBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
-            addView(btTzSection); addView(tzBox, LinearLayout.LayoutParams(-1, -2))
-        }
-        btAdv = small(tvButton("")).apply { setOnClickListener { setAdvanced(advBox.visibility != View.VISIBLE) } }
 
         // ----- Воспроизведение -----
         btType = small(tvButton("")).apply {
-            setOnClickListener { ctype = types[(types.indexOf(ctype) + 1) % types.size]; prefs.edit().putString("ct", ctype).apply(); text = typeLabel() }
+            setOnClickListener {
+                showChoiceOverlay(L.t("Тип архива по умолчанию"), types.map { L.t(it) }, types.indexOf(ctype)) {
+                    ctype = types[it]; prefs.edit().putString("ct", ctype).apply(); text = typeLabel()
+                }
+            }
         }
         val btSound = small(tvButton(L.t("♫ Звук, субтитры, формат"))).apply { setOnClickListener { openPlayerOptions() } }
         val btFindCh = small(tvButton(L.t("⌕ Поиск канала…"))).apply { setOnClickListener { openSearch() } }
         btOk = small(tvButton("")).apply {
-            setOnClickListener { prefs.edit().putString("okact", if (okInfo()) "list" else "info").apply(); text = okLabel() }
+            setOnClickListener {
+                val opts = listOf(L.t("список каналов"), L.t("инфобар канала (повторное OK — описание передачи)"))
+                showChoiceOverlay(L.t("OK при просмотре"), opts, if (okInfo()) 1 else 0) {
+                    prefs.edit().putString("okact", if (it == 1) "info" else "list").apply(); text = okLabel()
+                }
+            }
         }
         btZap = small(tvButton("")).apply {
-            setOnClickListener { prefs.edit().putString("zapm", if (zapByList()) "all" else "list").apply(); text = zapLabel() }
+            setOnClickListener {
+                val opts = listOf(L.t("по выбранному списку (группа, избранное)"), L.t("по всем каналам, по порядку номеров"))
+                showChoiceOverlay(L.t("Листать ↑/↓"), opts, if (zapByList()) 0 else 1) {
+                    prefs.edit().putString("zapm", if (it == 0) "list" else "all").apply(); text = zapLabel()
+                }
+            }
         }
 
         // ----- Список каналов -----
         btSort = small(tvButton("")).apply {
-            setOnClickListener { setSort(sorts[(sorts.indexOf(sortMode) + 1) % sorts.size]) }
+            setOnClickListener {
+                val labels = sorts.map { L.f("Порядок каналов: {0}", L.t(sortNames[it].orEmpty())) }
+                showChoiceOverlay(L.t("Порядок каналов"), labels, sorts.indexOf(sortMode)) { setSort(sorts[it]) }
+            }
         }
         btStart = small(tvButton("")).apply {
             setOnClickListener {
                 val modes = listOf("fav", "all", "last")
+                val labels = listOf(L.t("★ Избранное"), L.t("Все каналы"), L.t("последнюю группу"))
                 val st = prefs.getString("start", "fav")
-                prefs.edit().putString("start", modes[(modes.indexOf(st) + 1) % modes.size]).apply()
-                text = startLabel()
+                showChoiceOverlay(L.t("При запуске открывать"), labels, modes.indexOf(st)) {
+                    prefs.edit().putString("start", modes[it]).apply(); text = startLabel()
+                }
             }
         }
         btOpenMode = small(tvButton("")).apply {
             setOnClickListener {
-                prefs.edit().putString("openmode", if (openMode() == "groups") "chan" else "groups").apply()
-                text = openModeLabel()
+                val opts = listOf(L.t("каналы"), L.t("группы"))
+                showChoiceOverlay(L.t("При открытии списка"), opts, if (openMode() == "groups") 1 else 0) {
+                    prefs.edit().putString("openmode", if (it == 1) "groups" else "chan").apply(); text = openModeLabel()
+                }
             }
         }
 
         // ----- Оформление: всё применяется сразу, перезагрузки нет -----
         btTheme = small(tvButton("")).apply { setOnClickListener { chooseTheme() } }
         btLang = small(tvButton("")).apply { setOnClickListener { chooseLang() } }
-        // размер шрифта: OK — следующее значение (шаг 10), ◄/► — ±10
+        // размер шрифта: окно выбора значения (70–160, шаг 10)
         btFont = small(tvButton("")).apply {
-            setOnClickListener { setFont(if (fontPct + 10 > 160) 70 else fontPct + 10) }
-            setOnKeyListener { _, k, e ->
-                if (e.action == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                    setFont(fontPct + if (k == KeyEvent.KEYCODE_DPAD_LEFT) -10 else 10)
-                    true
-                } else false
+            setOnClickListener {
+                val vals = (70..160 step 10).toList()
+                val labels = vals.map { L.f("Размер шрифта: {0}%", it) }
+                showChoiceOverlay(L.t("Размер шрифта списков"), labels, vals.indexOf(fontPct).coerceAtLeast(0)) { setFont(vals[it]) }
             }
         }
-        // затемнение подложки: OK — следующее значение (шаг 10), ◄/► — точная подстройка на 5 %
+        // затемнение подложки: окно выбора значения (30–100, шаг 5)
         btDim = small(tvButton("")).apply {
             setOnClickListener {
-                val n = (panelDim / 10 + 1) * 10
-                setDim(if (n > 100) DIM_MIN else n)
-            }
-            setOnKeyListener { _, k, e ->
-                if (e.action == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                    setDim(panelDim + if (k == KeyEvent.KEYCODE_DPAD_LEFT) -5 else 5)
-                    true
-                } else false
+                val vals = (DIM_MIN..100 step 5).toList()
+                val labels = vals.map { L.f("Затемнение: {0}%", it) }
+                showChoiceOverlay(L.t("Затемнение подложки списков"), labels, vals.indexOf(panelDim).coerceAtLeast(0)) { setDim(vals[it]) }
             }
         }
         // пример: яркий «кадр» и поверх него подложка с выбранной прозрачностью
@@ -1357,10 +1329,9 @@ class MainActivity : Activity() {
             addView(dimOverlay, FrameLayout.LayoutParams(-1, -1).apply { leftMargin = dp(70) })
         }
 
-        // ----- Обновление и система -----
+        // ----- Обновление (кнопка переносится в «О программе») -----
         btUpd = small(tvButton(L.t("Проверить обновления"))).apply { setOnClickListener { updates.check(true) } }
         tvUpdStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, 0) }
-        val btAbout = small(tvButton(L.t("О программе"))).apply { setOnClickListener { showAbout() } }
 
         // ----- Стекло: экран пересоздаётся, чтобы фоны и анимации перестроились -----
         btGlass = small(tvButton(glassLabel())).apply {
@@ -1381,49 +1352,32 @@ class MainActivity : Activity() {
                 renderGroupsCard(if (groups.isEmpty()) -1 else 0)
             }
         }
-        // ----- Раскрывающиеся вкладки (порядок на экране) -----
-        section(L.t("Источник")) {
-            addView(label(L.t("Текущий источник"))); addView(tvSrv)
-            addView(btOpenPlaylist)
-            addView(btFileSrc); addView(btUrlSrc); addView(btServer)
-            addView(btAdv); addView(advBox, LinearLayout.LayoutParams(-1, -2)); addView(btApply)
-        }
-        section(L.t("Обновление")) { addView(btReload); addView(btUpd); addView(tvUpdStat); addView(tvStat) }
-        section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh) }
-        section(L.t("Оформление")) {
-            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
-            addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
-        }
-        section(L.t("Список каналов")) { addView(btSort); addView(btStart); addView(btOpenMode) }
-        section(L.t("Группы каналов")) { addView(tvGroupsInfo); addView(btShowAllGroups); addView(groupsBox) }
+
         // ----- Кнопки пульта: OK / ► — следующее действие, ◄ — предыдущее -----
         val keyInfo = TextView(this).apply {
             text = L.t("Назначение кнопок при просмотре эфира. OK или ► — следующее действие, ◄ — предыдущее. ") +
                 L.t("Стрелки джойстика переназначаются только при просмотре эфира. Короткое OK, «Назад» и цифры не меняются; в списках и меню кнопки работают как раньше.")
             textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(4), 0, dp(4))
         }
+        val allActions = KeyAction.values().map { L.t(it.label) }
         for (kb in KeyMap.buttons) {
             val b = small(tvButton(keyLabel(kb))).apply {
-                setOnClickListener { setKeyAction(kb, KeyMap.next(keyAction(kb.code), 1)); text = keyLabel(kb) }
-                setOnKeyListener { _, k, e ->
-                    if (e.action == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                        setKeyAction(kb, KeyMap.next(keyAction(kb.code), if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1))
-                        text = keyLabel(kb)
-                        true
-                    } else false
+                setOnClickListener {
+                    val cur = KeyAction.values().indexOf(keyAction(kb.code))
+                    showChoiceOverlay(L.t(kb.name), allActions, cur) { w ->
+                        setKeyAction(kb, KeyAction.values()[w]); text = keyLabel(kb)
+                    }
                 }
             }
             keyBtns.add(b)
         }
         for (kb in KeyMap.longButtons) {
             val b = small(tvButton(longLabel(kb))).apply {
-                setOnClickListener { setLongAction(kb, KeyMap.next(longAction(kb.code), 1)); text = longLabel(kb) }
-                setOnKeyListener { _, k, e ->
-                    if (e.action == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                        setLongAction(kb, KeyMap.next(longAction(kb.code), if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1))
-                        text = longLabel(kb)
-                        true
-                    } else false
+                setOnClickListener {
+                    val cur = KeyAction.values().indexOf(longAction(kb.code))
+                    showChoiceOverlay(L.t(kb.name), allActions, cur) { w ->
+                        setLongAction(kb, KeyAction.values()[w]); text = longLabel(kb)
+                    }
                 }
             }
             keyBtnsLong.add(b)
@@ -1439,7 +1393,120 @@ class MainActivity : Activity() {
                 toast(L.t("Кнопки пульта сброшены"))
             }
         }
-        section(L.t("Кнопки пульта")) {
+
+        // ----- Резервная копия: настройки в файл и обратно -----
+        val btBackup = small(tvButton(L.t("⤓ Сохранить настройки в файл"))).apply { setOnClickListener { exportSettings() } }
+        val btRestore = small(tvButton(L.t("⤒ Восстановить настройки из файла…"))).apply { setOnClickListener { importSettings() } }
+        val tvBackupInfo = TextView(this).apply {
+            text = L.t("В файл попадают применённые настройки: сервер и ссылки, оформление, порядок каналов, избранное, скрытые группы, ") +
+                L.t("кнопки пульта, история. Плейлист из файла и servers.txt не входят. В ссылках бывают логины и ключи — не публикуйте файл.")
+            textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, dp(2))
+        }
+
+        // ----- Облако: копия на сервере и восстановление по коду -----
+        val btCloudSave = small(tvButton(L.t("☁ Сохранить в облако"))).apply { setOnClickListener { cloudSave() } }
+        val btCloudRestore = small(tvButton(L.t("☁ Восстановить по коду…"))).apply { setOnClickListener { cloudRestore() } }
+        val tvCloudInfo = TextView(this).apply {
+            text = L.t("В облако уходят те же настройки, что и в файл. После сохранения покажется код из 6 символов — по нему настройки восстанавливаются на другом устройстве. Код сообщайте только тем, кому доверяете: в ссылках бывают логины и ключи.")
+            textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, dp(2))
+        }
+
+        // ----- О программе: changelog (свёрнутый) + кнопка обновления + инфо -----
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+        val build = try { Updater.installedCode(this) } catch (e: Exception) { 0L }
+        val tvVersion = TextView(this).apply {
+            text = getString(R.string.app_name) + " · v$ver · ${L.t("сборка")} $build"; textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(4), 0, dp(4))
+        }
+        val tvChanges = TextView(this).apply {
+            text = getString(R.string.about_changes); textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(4), 0, dp(4)); visibility = View.GONE
+        }
+        val btChanges = small(tvButton(L.t("▸ Что нового в версии $ver"))).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                val open = tvChanges.visibility != View.VISIBLE
+                tvChanges.visibility = if (open) View.VISIBLE else View.GONE
+                text = (if (open) "▾  " else "▸  ") + L.t("Что нового в версии $ver")
+            }
+        }
+
+        // ===== Построение табового интерфейса (ELARA-style) =====
+        setupTabs = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        setupTabsContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        setupTabButtons = mutableListOf()
+        setupTabPanels = mutableListOf()
+
+        fun tab(title: String, buildPanel: LinearLayout.() -> Unit): Pair<Button, LinearLayout> {
+            val idx = setupTabButtons.size
+            val panel = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                visibility = if (idx == 0) View.VISIBLE else View.GONE
+                buildPanel()
+            }
+            val btn = tvButton("  $title").apply {
+                textSize = 16f; minHeight = dp(48); minimumHeight = dp(48)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener { selectSetupTab(idx) }
+                setOnKeyListener { _, k, e ->
+                    if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        panel.requestFocus(); true
+                    } else false
+                }
+            }
+            setupTabs.addView(btn, LinearLayout.LayoutParams(-1, -2))
+            setupTabsContent.addView(panel, LinearLayout.LayoutParams(-1, -2))
+            setupTabButtons.add(btn)
+            setupTabPanels.add(panel)
+            return btn to panel
+        }
+
+        // Tab 0: Источники
+        tab(L.t("Источники")) {
+            addView(label(L.t("Текущий источник"))); addView(tvSrv)
+            addView(btOpenPlaylist)
+            addView(btFileSrc); addView(btUrlSrc); addView(btServer)
+            addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
+            addView(btTzSection); addView(tzBox, LinearLayout.LayoutParams(-1, -2))
+            addView(btReload)
+            addView(btApply)
+        }
+
+        // Tab 1: Воспроизведение
+        tab(L.t("Воспроизведение")) {
+            addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh)
+        }
+
+        // Tab 2: Оформление
+        tab(L.t("Оформление")) {
+            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
+            addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
+        }
+
+        // Tab 3: Каналы (было «Список каналов» + «Группы каналов»)
+        // groupsBox скрыт по умолчанию — раскрывается кнопкой
+        val groupsSection = small(tvButton("")).apply {
+            text = "▸  " + L.t("Группы каналов")
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                val open = groupsBox.visibility != View.VISIBLE
+                groupsBox.visibility = if (open) View.VISIBLE else View.GONE
+                text = (if (open) "▾  " else "▸  ") + L.t("Группы каналов")
+            }
+            setOnKeyListener { _, k, e ->
+                if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
+                    groupsBox.visibility == View.VISIBLE) { groupsBox.requestFocus(); true } else false
+            }
+        }
+        groupsBox.visibility = View.GONE
+        tab(L.t("Каналы")) {
+            addView(btSort); addView(btStart); addView(btOpenMode)
+            addView(groupsSection); addView(tvGroupsInfo); addView(btShowAllGroups)
+            addView(groupsBox, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        // Tab 5: Кнопки пульта
+        tab(L.t("Кнопки пульта")) {
             addView(keyInfo)
             for (b in keyBtns) addView(b)
             addView(TextView(this@MainActivity).apply {
@@ -1449,43 +1516,83 @@ class MainActivity : Activity() {
             for (b in keyBtnsLong) addView(b)
             addView(btKeyReset)
         }
-        // ----- Резервная копия: настройки в файл и обратно -----
-        val btBackup = small(tvButton(L.t("⤓ Сохранить настройки в файл"))).apply { setOnClickListener { exportSettings() } }
-        val btBackupAs = small(tvButton(L.t("⤓ Сохранить как…"))).apply { setOnClickListener { exportSettingsAs() } }
-        val btRestore = small(tvButton(L.t("⤒ Восстановить настройки из файла…"))).apply { setOnClickListener { importSettings() } }
-        val tvBackupInfo = TextView(this).apply {
-            text = L.t("В файл попадают применённые настройки: сервер и ссылки, оформление, порядок каналов, избранное, скрытые группы, ") +
-                L.t("кнопки пульта, история. Плейлист из файла и servers.txt не входят. В ссылках бывают логины и ключи — не публикуйте файл.")
-            textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, dp(2))
+
+        // Tab 6: Резервная копия
+        tab(L.t("Резервная копия")) {
+            addView(btCloudSave); addView(btCloudRestore); addView(tvCloudInfo)
+            addView(btBackup); addView(btRestore); addView(tvBackupInfo)
         }
-        val btRestoreUrl = small(tvButton(L.t("⤒ Восстановить по ссылке…"))).apply { setOnClickListener { importSettingsFromUrl() } }
-        section(L.t("Резервная копия")) { addView(btBackup); addView(btBackupAs); addView(btRestore); addView(btRestoreUrl); addView(tvBackupInfo) }
-        section(L.t("Система")) { addView(btAbout) }
+
+        // Tab 7: О программе (включает проверку обновлений)
+        tab(L.t("О программе")) {
+            addView(tvVersion)
+            addView(btUpd); addView(tvUpdStat)
+            addView(gap())
+            addView(btChanges); addView(tvChanges)
+        }
+
+        // контейнер: табы слева + контент справа
+        val tabsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // левая колонка табов
+            val left = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = cardBg()
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                addView(setupTabs, LinearLayout.LayoutParams(-1, -2))
+            }
+            addView(left, LinearLayout.LayoutParams(dp(280), -1))
+            // правая область контента
+            val right = ScrollView(this@MainActivity).apply {
+                background = cardBg()
+                setPadding(dp(8), 0, dp(8), 0)
+                addView(setupTabsContent, LinearLayout.LayoutParams(-1, -2))
+            }
+            addView(right, LinearLayout.LayoutParams(0, -1, 1f))
+        }
 
         val btClose = tvButton(L.t("Закрыть")).apply { gravity = Gravity.CENTER; setOnClickListener { closeSetup() } }
 
-        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
-        val build = try { Updater.installedCode(this) } catch (e: Exception) { 0L }
-        val header = LinearLayout(this).apply {
+        val header = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(this@MainActivity).apply { text = L.t("Настройки"); textSize = 24f; setTextColor(Color.WHITE) },
                 LinearLayout.LayoutParams(0, -2, 1f))
             addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.app_name) + " · v" + ver + L.t(" · сборка ") + build; textSize = 13f; setTextColor(gray)
+                text = getString(R.string.app_name) + " · v$ver · ${L.t("сборка")} $build"; textSize = 13f; setTextColor(gray)
             })
         }
 
-        val col = LinearLayout(this).apply {
+        val col = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(32), dp(16), dp(32), dp(16))
             addView(header)
-            addView(sectionsBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            addView(tabsContainer, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
             addView(btClose, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
-        setup = ScrollView(this).apply { background = panelBg(this); visibility = View.GONE; addView(col) }
+        setup = FrameLayout(this).apply { visibility = View.GONE; addView(col) }
         root.addView(setup, FrameLayout.LayoutParams(-1, -1))
-        setAdvanced(false)
+        // инициализация подсветки первого таба
+        selectSetupTab(0)
+    }
+
+    /** Выбор таба в настройках. */
+    private fun selectSetupTab(idx: Int) {
+        if (idx < 0 || idx >= setupTabPanels.size) return
+        setupTabSelected = idx
+        for (i in setupTabButtons.indices) {
+            val btn = setupTabButtons[i]
+            val panel = setupTabPanels[i]
+            val selected = i == idx
+            panel.visibility = if (selected) View.VISIBLE else View.GONE
+            // стиль выбранного таба: акцентная кромка слева
+            val normal = if (selected) Glass.overWhite(Theme.card, 0x30) else Theme.btn
+            btn.background = Glass.bg(normal, focusFill(), 8f)
+            val idle = if (selected) Theme.accent else Color.WHITE
+            btn.setTextColor(ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(focusInk(), idle)))
+        }
     }
 
     /** Кнопка-«плитка» группы: ✓ показана, ✗ скрыта. */
@@ -1895,11 +2002,6 @@ class MainActivity : Activity() {
         return L.f("источников: {0} — {1}", l.size, if (l.size > 3) names + "…" else names)
     }
 
-    private fun setAdvanced(on: Boolean) {
-        advBox.visibility = if (on) View.VISIBLE else View.GONE
-        btAdv.text = if (on) L.t("Дополнительно  ▴") else L.t("Дополнительно  ▾")
-    }
-
     /** Действие, назначенное на кнопку пульта [code]. */
     private fun keyAction(code: Int): KeyAction = KeyMap.resolve(code, prefs.getString(KeyMap.PREF + code, null))
 
@@ -1949,23 +2051,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Раскрывает раздел настроек [i] (остальные сворачиваются) или сворачивает все, если [open] = false. */
-    private fun showSection(i: Int, open: Boolean) {
-        for (k in secBodies.indices) {
-            val on = open && k == i
-            secBodies[k].visibility = if (on) View.VISIBLE else View.GONE
-            secHeads[k].text = (if (on) "▾  " else "▸  ") + secTitles[k]
-        }
-        if (open && i in secHeads.indices) setup.post {
-            // заголовок раскрытого раздела поднимаем к верху экрана
-            var y = 0
-            var v: View = secHeads[i]
-            val inner = setup.getChildAt(0)
-            while (v !== inner && v.parent is View) { y += v.top; v = v.parent as View }
-            setup.smoothScrollTo(0, (y - dp(12)).coerceAtLeast(0))
-        }
-    }
-
     private fun openSetup() {
         val pl = (prefs.getString("pl", "") ?: "").ifEmpty { getString(R.string.default_playlist) }
         etPl.setText(pl)
@@ -1985,13 +2070,14 @@ class MainActivity : Activity() {
         btGlass.text = glassLabel()
         btTvos.text = tvosLabel()
         tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
-        setAdvanced(pl.isEmpty())   // если плейлиста нет, сразу показываем поля для ручного ввода
-        showSection(0, pl.isEmpty())   // нет плейлиста — раскрыт «Источник», иначе все вкладки свёрнуты
+        // новое меню: табы, первый таб "Источники" открыт по умолчанию
+        selectSetupTab(0)
         renderGroupsCard()
         refreshUpdateUi()
         showPanel(setup)
         setup.scrollTo(0, 0)
-        if (pl.isEmpty()) btServer.requestFocus() else secHeads[0].requestFocus()
+        // фокус: если плейлиста нет — на кнопку «Выбрать из списка серверов», иначе на первый таб
+        if (pl.isEmpty()) btServer.requestFocus() else setupTabButtons[0].requestFocus()
     }
 
     /** Сохраняет поля настроек (без перезагрузки плейлиста). */
@@ -2866,6 +2952,35 @@ class MainActivity : Activity() {
         entry?.post { if (appDlg === overlay) entry.requestFocus() }
     }
 
+    /**
+     * Окно выбора одного варианта из списка (ELARA-style): навигация ▲▼, OK — выбрать.
+     * Применяется вместо циклической смены значения по нажатию на пункт настроек.
+     */
+    private fun showChoiceOverlay(title: String, items: List<String>, checked: Int, onPick: (Int) -> Unit) {
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
+        val views = ArrayList<Button>()
+        items.forEachIndexed { i, text ->
+            val b = tvButton("   " + text).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                if (i == checked.coerceIn(0, items.size - 1)) {
+                    background = Glass.bg(Theme.accent, focusFill(), 8f)
+                    setTextColor(ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                        intArrayOf(Theme.onAccent, Theme.onAccent)))
+                }
+                setOnClickListener { onPick(i); closeAppDlg() }
+            }
+            rows.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            views.add(b)
+        }
+        showOverlayDialog(title, scroll, 0, true, L.t("Отмена") to { closeAppDlg() })
+        // фокус сразу на текущем значении, и выбранная строка видна
+        views.getOrNull(checked.coerceIn(0, views.size - 1))?.post {
+            if (appDlg != null) views[checked.coerceIn(0, views.size - 1)].requestFocus()
+        }
+    }
+
     /** Закрыть собственное окно источников. */
     private fun closeAppDlg() {
         val o = appDlg
@@ -3253,7 +3368,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), RC_PERM)
             return
         }
-        Thread { writeBackup(null, backupName()) }.start()
+        Thread { writeBackup(backupName()) }.start()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -3267,22 +3382,6 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed || !isCurrent()) return
         android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle(title).setMessage(msg).setPositiveButton("OK", null).show()
-    }
-
-    /** «Сохранить как…»: системное окно выбора места и имени файла. */
-    private fun exportSettingsAs() {
-        val name = backupName()
-        try {
-            val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
-            i.addCategory(Intent.CATEGORY_OPENABLE)
-            i.type = "application/json"
-            i.putExtra(Intent.EXTRA_TITLE, name)
-            if (!canHandle(i)) throw IOException(L.t("нет окна выбора файлов"))
-            startActivityForResult(i, RC_EXPORT)
-        } catch (e: Exception) {
-            toast(L.t("Нет окна выбора файлов — сохраняю в «Загрузки» и в папку приложения"))
-            exportSettings()
-        }
     }
 
     /** Кладёт копию в общую папку «Загрузки» (Android 10+, разрешения не нужны). false — не вышло или система старше. */
@@ -3332,18 +3431,12 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Записывает настройки в [u] (выбранный файл) или, если [u] == null (нет окна выбора файлов), в папку приложения
-     * и дополнительно в «Загрузки». Вызывать из фонового потока.
+     * Записывает настройки в папку приложения и дополнительно в «Загрузки». Вызывать из фонового потока.
      */
-    private fun writeBackup(u: Uri?, name: String) {
+    private fun writeBackup(name: String) {
         try {
             val bytes = SettingsBackup.export(prefs.all, appVersion(), SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
                 .toByteArray(Charsets.UTF_8)
-            if (u != null) {
-                (contentResolver.openOutputStream(u, "wt") ?: throw IOException(L.t("нет доступа к файлу"))).use { it.write(bytes) }
-                runOnUiThread { toast(L.t("Настройки сохранены в файл")) }
-                return
-            }
             val lines = ArrayList<String>()
             var err = ""
             try {
@@ -3382,7 +3475,7 @@ class MainActivity : Activity() {
                     d != null -> readBackup(d, null)
                     lg != null -> readBackup(null, lg)
                     else -> runOnUiThread {
-                        toast(L.t("Нет выбора файлов. Положите ") + SettingsBackup.FILE_NAME + L.t(" в ") + dir?.absolutePath + L.t(" или восстановите по ссылке"))
+                        toast(L.t("Нет выбора файлов. Положите ") + SettingsBackup.FILE_NAME + L.t(" в ") + dir?.absolutePath)
                     }
                 }
             }.start()
@@ -3398,6 +3491,8 @@ class MainActivity : Activity() {
             runOnUiThread { toast(e.message ?: L.t("Это не файл настроек")) }
         } catch (e: TooBigException) {
             runOnUiThread { toast(L.t("Файл слишком большой для файла настроек")) }
+        } catch (e: CloudBackup.CloudError) {
+            runOnUiThread { toast(e.message ?: failMsg) }
         } catch (e: Exception) {
             runOnUiThread { toast(failMsg) }
         }
@@ -3408,25 +3503,73 @@ class MainActivity : Activity() {
         ins.use { Iptv.readLimited(it, SettingsBackup.MAX_BYTES) }
     }
 
-    /** Восстановить настройки по ссылке (прямая ссылка на файл настроек, например raw-ссылка GitHub). */
-    private fun importSettingsFromUrl() {
+    /** «Сохранить в облако»: тот же текст настроек, что и в файл, но на сервере; в ответ показываем код. */
+    private fun cloudSave() {
+        toast(L.t("Сохранение в облако…"))
+        Thread {
+            try {
+                val json = SettingsBackup.export(prefs.all, appVersion(), SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
+                val code = CloudBackup.save(json)
+                runOnUiThread { showCloudCode(code) }
+            } catch (e: Exception) {
+                val why = e.message ?: e.javaClass.simpleName
+                runOnUiThread { toast(why) }
+            }
+        }.start()
+    }
+
+    /** Окно с кодом: его переписывают на другое устройство, поэтому он крупный и копируется в буфер. */
+    private fun showCloudCode(code: String) {
+        if (isFinishing || isDestroyed || !isCurrent()) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = code
+                textSize = 36f
+                setTextColor(Theme.accent)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(10), 0, dp(10))
+                letterSpacing = 0.15f
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = L.t("Запишите код. На другом устройстве: «Резервная копия» → «Восстановить по коду».")
+                textSize = 13f; setTextColor(Theme.gray); gravity = Gravity.CENTER
+            })
+        }
+        showOverlayDialog(L.t("Настройки сохранены в облако"), box, 0, false,
+            L.t("Скопировать код") to { copyCode(code); closeAppDlg(); toast(L.t("Код скопирован")) },
+            L.t("Закрыть") to { closeAppDlg() })
+    }
+
+    private fun copyCode(code: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Noxis IPTV", code))
+        } catch (e: Exception) { }
+    }
+
+    /** «Восстановить по коду»: ввод 6 символов, загрузка из облака и обычное подтверждение замены настроек. */
+    private fun cloudRestore() {
         val et = EditText(this).apply {
-            hint = "https://…/noxis-settings.json"
+            hint = "XXXXXX"
             setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            textSize = 24f
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            filters = arrayOf(android.text.InputFilter.LengthFilter(CloudBackup.CODE_LEN))
         }
         val pad = dp(20)
         val box = FrameLayout(this).apply { setPadding(pad, dp(8), pad, 0); addView(et, FrameLayout.LayoutParams(-1, -2)) }
         android.app.AlertDialog.Builder(this, R.style.GlassDialog)
-            .setTitle(L.t("Восстановить по ссылке"))
-            .setMessage(L.t("Прямая ссылка на файл настроек (http или https)."))
+            .setTitle(L.t("Восстановить по коду"))
+            .setMessage(L.t("Код из 6 символов, который показало приложение при сохранении в облако."))
             .setView(box)
-            .setPositiveButton(L.t("Скачать")) { _, _ ->
-                val url = et.text.toString().trim()
-                if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) toast(L.t("Ссылка должна начинаться с http:// или https://"))
+            .setPositiveButton(L.t("Загрузить")) { _, _ ->
+                val code = CloudBackup.normalize(et.text.toString())
+                if (code == null) toast(L.f("Код — {0} букв и цифр", CloudBackup.CODE_LEN))
                 else {
                     toast(L.t("Загрузка…"))
-                    Thread { runBackupRead(L.t("Не удалось скачать файл")) { Iptv.http(url, false, SettingsBackup.MAX_BYTES) } }.start()
+                    Thread { runBackupRead(L.t("Не удалось загрузить настройки из облака")) { CloudBackup.load(code).toByteArray(Charsets.UTF_8) } }.start()
                 }
             }
             .setNegativeButton(L.t("Отмена"), null)
@@ -3467,7 +3610,6 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val u = data?.data
-        if (requestCode == RC_EXPORT && resultCode == RESULT_OK && u != null) { Thread { writeBackup(u, backupName()) }.start(); return }
         if (requestCode == RC_IMPORT && resultCode == RESULT_OK && u != null) { Thread { readBackup(u, null) }.start(); return }
         if (requestCode == 7 && resultCode == RESULT_OK && u != null) {
             Thread {
