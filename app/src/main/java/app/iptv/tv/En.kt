@@ -383,7 +383,7 @@ object En {
         "Текущий источник" to "Current source",
         "Выбрать из файла (M3U)" to "Choose an M3U file",
         "Ссылка на плейлист" to "Playlist link",
-        "Выбрать из списка серверов" to "Choose from the server list",
+
         "Локальный файл" to "Local file",
         "Этот плейлист уже добавлен" to "This playlist is already added",
         "Можно добавить не больше 10 источников" to "You can add no more than 10 sources",
@@ -405,7 +405,7 @@ object En {
         "Удалить" to "Delete",
         "Архив для этого канала недоступен" to "Archive is not available for this channel",
         // передача плейлистов с телефона по коду
-        "Добавить по коду" to "Add by code",
+        "Добавить плейлист по коду" to "Add playlist by code",
         "Плейлист по коду" to "Playlist by code",
         "Откройте на телефоне: {0}" to "Open on your phone: {0}",
         "Введите код и отправьте ссылку на плейлист. Код действует 10 минут." to "Enter the code and send a playlist link. The code is valid for 10 minutes.",

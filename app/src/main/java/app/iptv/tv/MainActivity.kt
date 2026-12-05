@@ -66,7 +66,6 @@ import java.util.Locale
 /** Коды запросов выбора файла: 7 — плейлист или список серверов, 9 — восстановить настройки, 11 — server_IPTV.txt. */
 private const val RC_IMPORT = 9
 private const val RC_PERM = 10
-private const val RC_SERVERS = 11
 /** Сколько источников (плейлистов) можно подключить одновременно. */
 private const val MAX_SOURCES = Sources.MAX
 /** Открытый плейлист публичных каналов: добавляется кнопкой в настройках → Источник. */
@@ -112,11 +111,8 @@ class MainActivity : Activity() {
     private lateinit var btType: Button
     private lateinit var btSort: Button
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
-    private lateinit var srvPanel: LinearLayout
-    private lateinit var srvList: ListView
     private lateinit var tvStat: TextView
     private lateinit var tvSrv: TextView
-    private lateinit var btServer: Button
     private lateinit var btOpenPlaylist: Button
     private lateinit var btFileSrc: Button
     private lateinit var btUrlSrc: Button
@@ -144,7 +140,6 @@ class MainActivity : Activity() {
     private var setupTabSelected = 0
     private val keyBtnsLong = ArrayList<Button>()   // кнопки «Долгое нажатие» в разделе «Кнопки пульта»
     private val keyBtns = ArrayList<Button>()   // кнопки раздела «Кнопки пульта» (подписи обновляются при сбросе)
-    private var srvBackToSetup = false   // панель серверов открыта из настроек (Назад вернёт туда)
     private var appDlg: View? = null     // собственное окно источников: системные AlertDialog не везде берут фокус с пульта
     /** Пункты окна источников по порядку (строки списка, затем кнопки): фокус ходит только по ним, не уходит в меню под окном. */
     private val appDlgItems = ArrayList<View>()
@@ -439,7 +434,7 @@ class MainActivity : Activity() {
         hiddenGroups = PrefSet(prefs.getStringSet("hg", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("hg", HashSet(it)).commit() }
         reminders = Reminders.decode(prefs.getString("rem", "") ?: "")
 
-        buildHud(); buildOsdPanel(); buildSeek(); buildPanels(); buildSetup(); buildServers(); buildToast(); applyFont()
+        buildHud(); buildOsdPanel(); buildSeek(); buildPanels(); buildSetup(); buildToast(); applyFont()
         LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
         // тип архива по умолчанию — flussonic (один раз переводим и ранее сохранённое значение по умолчанию)
         if (prefs.getInt("ctv", 0) < 1) prefs.edit().putString("ct", "flussonic").putInt("ctv", 1).apply()
@@ -1095,7 +1090,7 @@ class MainActivity : Activity() {
         panelDim = v.coerceIn(DIM_MIN, 100)
         prefs.edit().putInt("dim", panelDim).apply()
         val c = panelColor()
-        for (p in listOf(chPanel, arPanel, srvPanel)) p.background = panelBg(p)
+        for (p in listOf(chPanel, arPanel)) p.background = panelBg(p)
         dimOverlay.setBackgroundColor(c)
         btDim.text = dimLabel()
     }
@@ -1151,11 +1146,8 @@ class MainActivity : Activity() {
         btUrlSrc = small(tvButton(L.t("Ссылка на плейлист"))).apply {
             setOnClickListener { showUrlsDialog() }
         }
-        btCodeSrc = small(tvButton(L.t("Добавить по коду"))).apply {
+        btCodeSrc = small(tvButton(L.t("Добавить плейлист по коду"))).apply {
             setOnClickListener { showCodeDialog() }
-        }
-        btServer = small(tvButton(L.t("Выбрать из списка серверов"))).apply {
-            setOnClickListener { showServersDialog() }
         }
         // яркая кнопка: сразу подключает открытый плейлист публичных каналов
         btOpenPlaylist = small(tvButton(L.t("Добавить открытый плейлист"))).apply {
@@ -1447,7 +1439,7 @@ class MainActivity : Activity() {
         tab(L.t("Источники")) {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
             addView(btOpenPlaylist)
-            addView(btFileSrc); addView(btUrlSrc); addView(btCodeSrc); addView(btServer)
+            addView(btCodeSrc); addView(btFileSrc); addView(btUrlSrc)
             addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
             addView(btReload)
             addView(btApply)
@@ -1644,7 +1636,7 @@ class MainActivity : Activity() {
     private fun showPanel(p: View?) {
         frostFrame()
         val wasVisible = p != null && p.visibility == View.VISIBLE
-        chPanel.visibility = View.GONE; arPanel.visibility = View.GONE; setup.visibility = View.GONE; srvPanel.visibility = View.GONE
+        chPanel.visibility = View.GONE; arPanel.visibility = View.GONE; setup.visibility = View.GONE
         hudBox.visibility = View.GONE
         seekBox.visibility = View.GONE
         p?.visibility = View.VISIBLE
@@ -1663,7 +1655,7 @@ class MainActivity : Activity() {
         }
     }
     private fun closePanels() { showPanel(null) }
-    private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE || srvPanel.visibility == View.VISIBLE
+    private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE
 
     private fun toast(t: String) {
         if (!isCurrent()) return   // сообщение от фонового потока уже заменённого экрана
@@ -2057,8 +2049,8 @@ class MainActivity : Activity() {
         refreshUpdateUi()
         showPanel(setup)
         setup.scrollTo(0, 0)
-        // фокус: если плейлиста нет — на кнопку «Выбрать из списка серверов», иначе на первый таб
-        if (pl.isEmpty()) btServer.requestFocus() else setupTabButtons[0].requestFocus()
+        // фокус: если плейлиста нет — на кнопку «Добавить открытый плейлист», иначе на первый таб
+        if (pl.isEmpty()) btOpenPlaylist.requestFocus() else setupTabButtons[0].requestFocus()
     }
 
     /** Сохраняет поля настроек (без перезагрузки плейлиста). */
@@ -2194,7 +2186,7 @@ class MainActivity : Activity() {
         seekT.textSize = 18f * f; seekL.textSize = 16f * f; seekR.textSize = 16f * f
         toastTv.textSize = 18f * f
         chTitle.textSize = 20f * f; arTitle.textSize = 24f * f; arPrefix.textSize = 24f * f; arInfo.textSize = 14f * f
-        for (l in listOf(grpList, chList, progList, srvList)) ad(l).notifyDataSetChanged()
+        for (l in listOf(grpList, chList, progList)) ad(l).notifyDataSetChanged()
     }
 
     /* ---------- пропорции картинки ---------- */
@@ -2780,34 +2772,10 @@ class MainActivity : Activity() {
         playChan(n)
     }
 
-    /* ---------- серверы и файлы ---------- */
+    /* ---------- файлы ---------- */
     private fun archType(ch: Channel? = cur): String {
         val c = ch ?: return ctype
         return c.ctype.ifEmpty { if (c.csrc.isNotEmpty()) "default" else ctype }
-    }
-
-    private fun buildServers() {
-        srvList = lv()
-        srvPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = panelBg(this)
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-            visibility = View.GONE
-            addView(TextView(this@MainActivity).apply { text = L.t("Выберите сервер"); textSize = 24f; setTextColor(Color.WHITE); setPadding(0, 0, 0, dp(10)) })
-            addView(srvList, LinearLayout.LayoutParams(-1, 0, 1f))
-        }
-        root.addView(srvPanel, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.7f).toInt(), -1, Gravity.CENTER_HORIZONTAL))
-        srvList.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
-            val sv = ad(srvList).row(pos).tag as? Server
-            if (sv != null) {
-                // тот же сервер выбран повторно: ничего не перезагружаем (обновить плейлист — в настройках)
-                val same = sv.pl == (prefs.getString("pl", "") ?: "") && sv.epg == (prefs.getString("epg", "") ?: "") && chans.isNotEmpty()
-                prefs.edit().putString("pl", sv.pl).putString("epg", sv.epg).putString("srvn", sv.name).apply()
-                closePanels()
-                // программа скачивается заново сама, если у нового сервера другой её адрес; принудительно — только по кнопке в настройках
-                if (same) toast(L.t("Этот сервер уже выбран")) else loadAll(false, announce = false)
-            }
-        }
     }
 
     /** Подключённые источники: адреса плейлистов и «local:метка» через перевод строки. Старая настройка «pl» тоже подходит. */
@@ -3186,36 +3154,6 @@ class MainActivity : Activity() {
         ui.removeCallbacks(codePoll)
     }
 
-    /** «Выбрать из списка серверов»: открыть файл или посмотреть сохранённые серверы. */
-    private fun showServersDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(this@MainActivity).apply {
-                text = L.t("Файл: по строке «Название | ссылка | адрес программы». Подходит server_IPTV.txt и старый servers.txt.")
-                textSize = 14f
-                setTextColor(Theme.gray)
-                setPadding(dp(2), 0, dp(2), dp(6))
-            })
-        }
-        showOverlayDialog(L.t("Список серверов"), box, 0, false,
-            L.t("Открыть server_IPTV.txt") to { pickServerFile() },
-            L.t("Сохранённые серверы") to { openServers() },
-            L.t("Закрыть") to { closeAppDlg() })
-    }
-
-    /** Системный выбор файла со списком серверов. */
-    private fun pickServerFile() {
-        try {
-            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            i.addCategory(Intent.CATEGORY_OPENABLE)
-            i.type = "*/*"
-            if (!canHandle(i)) throw IOException(L.t("нет окна выбора файлов"))
-            startActivityForResult(i, RC_SERVERS)
-        } catch (e: Exception) {
-            toast(L.t("Нет выбора файлов. Положите server_IPTV.txt в ") + getExternalFilesDir(null)?.absolutePath)
-        }
-    }
-
     private fun savePlaylist(name: String, pl: String, epg: String) {
         val old = prefs.getString("saved_playlists", "") ?: ""
         val lines = old.split("\n").filter { it.isNotEmpty() && it.split("\t").getOrNull(1) != pl }.toMutableList()
@@ -3312,21 +3250,6 @@ class MainActivity : Activity() {
         showOverlayDialog(L.t("Переименовать плейлист"), box, 0, true, *actions.toTypedArray())
     }
 
-    /** Выбор плейлиста для переименования (окно «Выберите плейлисты»). */
-    private fun showRenamePlaylistChooser(l: List<Server>) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (s in l) {
-            val b = tvButton(sourceName(s.pl) + "   ·   " + Iptv.hostOf(s.pl)).apply {
-                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                setOnClickListener { showRenamePlaylistDialog(s.pl) }
-            }
-            box.addView(b)
-        }
-        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        showOverlayDialog(L.t("Переименовать плейлист"), scroll, 320, true,
-            L.t("Назад") to { showServerChooser(l) })
-    }
-
     /* ---------- часовой пояс программы (в минутах) ---------- */
     /** Сохранённый пояс в минутах; старое значение в часах («tz») пересчитывается. */
     private fun tzMin(): Int = if (prefs.contains("tzm")) prefs.getInt("tzm", 0) else prefs.getInt("tz", 0) * 60
@@ -3365,110 +3288,6 @@ class MainActivity : Activity() {
             .setView(sv)
             .setPositiveButton(L.t("Закрыть"), null)
             .show()
-    }
-
-    /** Список серверов: [extra] — только что прочитанный файл server_IPTV.txt, если он ещё не сохранён. */
-    private fun openServers(extra: List<Server> = emptyList()) {
-        val l = (extra + repo.servers() + savedPlaylists()).distinctBy { it.pl }
-        if (l.isEmpty()) {
-            toast(L.t("Список серверов пуст. Создайте server_IPTV.txt и откройте его"))
-            showServersDialog()
-            return
-        }
-        showServerChooser(l)
-        return
-        /*
-        srvBackToSetup = setup.visibility == View.VISIBLE
-        val act = prefs.getString("srvn", "") ?: ""
-        ad(srvList).active = act
-        ad(srvList).set(l.map { Row(it.name, Iptv.hostOf(it.pl), it) })
-        showPanel(srvPanel)
-        srvList.setSelection(l.indexOfFirst { it.name == act }.coerceAtLeast(0))
-        srvList.requestFocus()
-        */
-    }
-
-    /** Список сохранённых серверов: отметки кнопками (системный список есть не на всех ТВ). */
-    private fun showServerChooser(l: List<Server>) {
-        val chosen = l.map { it.pl in selectedList() }.toBooleanArray()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(6), dp(20), 0) }
-        val rows = ArrayList<Button>()
-        fun label(b: Button, i: Int) {
-            b.text = (if (chosen[i]) "[✓]  " else "[  ]  ") + l[i].name + "   ·   " + Iptv.hostOf(l[i].pl)
-        }
-        for (i in l.indices) {
-            val b = tvButton("")
-            label(b, i)
-            b.setOnClickListener { chosen[i] = !chosen[i]; label(b, i) }
-            rows.add(b); box.addView(b)
-        }
-        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        val hasSaved = savedPlaylists().isNotEmpty()
-        val actions = ArrayList<Pair<String, () -> Unit>>()
-        actions.add(L.t("Загрузить") to {
-            val sel = l.filterIndexed { i, _ -> chosen[i] }
-            if (sel.isNotEmpty()) {
-                if (sel.size > MAX_SOURCES) toast(L.t("Можно добавить не больше 10 источников"))
-                closeAppDlg()
-                setSelected(sel.map { it.pl })
-                closePanels()
-                loadAll(false, announce = false)
-            }
-        })
-        if (l.isNotEmpty()) actions.add(L.t("Переименовать плейлист…") to { showRenamePlaylistChooser(l) })
-        if (hasSaved) actions.add(L.t("Удалить плейлист…") to { showDeletePlaylistChooser() })
-        actions.add(L.t("Отмена") to { closeAppDlg() })
-        showOverlayDialog(L.t("Выберите плейлисты"), scroll, if (hasSaved) 260 else 320, true, *actions.toTypedArray())
-    }
-
-    /** Удаление сохранённых ссылок на плейлисты. Записи из файлов серверов не трогаем. */
-    private fun showDeletePlaylistChooser() {
-        val l = savedPlaylists()
-        if (l.isEmpty()) { toast(L.t("Сохранённых ссылок нет")); return }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (s in l) {
-            val b = tvButton(s.name + "   ·   " + Iptv.hostOf(s.pl)).apply {
-                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                setOnClickListener { confirmDeletePlaylist(s) }
-            }
-            box.addView(b)
-        }
-        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        showOverlayDialog(L.t("Удалить плейлист"), scroll, 320, true, L.t("Назад") to { openServers() })
-    }
-
-    private fun confirmDeletePlaylist(s: Server) {
-        val msg = TextView(this).apply {
-            text = L.f("Плейлист «{0}» будет удалён из сохранённых. Если он подключён, каналы этого источника исчезнут.", s.name)
-            textSize = 15f
-            setTextColor(Theme.gray)
-            setPadding(dp(2), 0, dp(2), dp(4))
-        }
-        showOverlayDialog(L.t("Удалить плейлист?"), msg, 0, false,
-            L.t("Отмена") to { closeAppDlg() },
-            L.t("Удалить") to { closeAppDlg(); deletePlaylist(s) })
-    }
-
-    /** Убирает ссылку из saved_playlists, её кэш и (если подключён) из источников. */
-    private fun deletePlaylist(s: Server) {
-        val old = prefs.getString("saved_playlists", "") ?: ""
-        prefs.edit().putString("saved_playlists", Sources.removeSaved(old, s.pl)).apply()
-        try { Repository.playlistFile(filesDir, s.pl).delete() } catch (e: Exception) { }
-        if (s.pl !in selectedList()) {
-            toast(L.f("Плейлист удалён: {0}", s.name))
-            openServers()
-            return
-        }
-        val left = selectedList().filter { it != s.pl }
-        setSelected(left)
-        closePanels()
-        if (left.isEmpty()) {
-            toast(L.t("Плейлист удалён. Добавьте новый источник"))
-            openSetup()
-        } else {
-            toast(L.f("Плейлист удалён: {0}", s.name))
-            loadAll(false, announce = false)
-        }
     }
 
     private fun pickFile() {
@@ -3757,38 +3576,18 @@ class MainActivity : Activity() {
                     val key = pendingLocalPlaylistKey.ifEmpty { "local" }
                     pendingLocalPlaylistName = ""; pendingLocalPlaylistKey = ""
                     val isPlaylist = repo.importText(t, key)
-                    val servers = if (isPlaylist) emptyList() else Iptv.parseServers(t)
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         if (isPlaylist) {
                             val file = u.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.substringBeforeLast('.')
                             savePlaylist(file?.takeIf { it.isNotBlank() } ?: L.t("Локальный файл"), key, "")
                             if (addSource(key)) { toast(L.t("Плейлист добавлен")); closePanels(); loadAll(false) }
+                        } else {
+                            toast(L.t("Файл не похож на плейлист M3U"))
                         }
-                        else if (servers.isEmpty()) toast(L.t("В файле нет адресов. Формат: Название | http://… | EPG"))
-                        else openServers(servers)
                     }
                 } catch (e: TooBigException) {
                     runOnUiThread { toast(L.f("Файл слишком большой (лимит {0} МБ)", Iptv.MAX_PLAYLIST / 1048576)) }
-                } catch (e: Exception) {
-                    runOnUiThread { toast(L.t("Не удалось прочитать файл")) }
-                }
-            }.start()
-        }
-        if (requestCode == RC_SERVERS && resultCode == RESULT_OK && u != null) {
-            Thread {
-                try {
-                    val bytes = (contentResolver.openInputStream(u) ?: throw IOException(L.t("нет доступа к файлу")))
-                        .use { Iptv.readLimited(it, Iptv.MAX_PLAYLIST) }
-                    val t = Iptv.text(bytes)
-                    val servers = Iptv.parseServers(t)
-                    // сохраняем прочитанный файл: иначе «Сохранённые серверы» остаётся пустым
-                    if (servers.isNotEmpty()) repo.importText(t)
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (servers.isEmpty()) toast(L.t("В файле нет адресов. Формат: Название | http://… | EPG"))
-                        else openServers(servers)
-                    }
                 } catch (e: Exception) {
                     runOnUiThread { toast(L.t("Не удалось прочитать файл")) }
                 }
@@ -4215,7 +4014,6 @@ class MainActivity : Activity() {
                 if (setup.visibility == View.VISIBLE && chans.isEmpty()) return super.dispatchKeyEvent(e)
                 if (e.action == KeyEvent.ACTION_UP) {
                     when {
-                        srvPanel.visibility == View.VISIBLE -> if (srvBackToSetup) openSetup() else openChans()
                         setup.visibility == View.VISIBLE -> closeSetup()
                         // первый «Назад» сворачивает список групп, второй закрывает панель
                         chPanel.visibility == View.VISIBLE && groupsOpen -> { setGroupsOpen(false); chList.requestFocus() }

@@ -22,24 +22,8 @@ interface EpgListener {
 class Repository(private val ctx: Context, private val prefs: SharedPreferences) {
     class Loaded(val list: Playlist, val fromCache: Boolean)
 
-    /** Серверы из server_IPTV.txt (новое имя) и servers.txt (старое), внутренняя и внешняя папки приложения. */
-    fun servers(): List<Server> {
-        val l = ArrayList<Server>()
-        val dirs = listOfNotNull(ctx.filesDir, ctx.getExternalFilesDir(null))
-        val names = listOf("server_IPTV.txt", "servers.txt")
-        for (d in dirs) for (n in names) {
-            val f = File(d, n)
-            try {
-                if (f.exists()) l += Iptv.parseServers(Iptv.text(f.readBytes()))
-            } catch (e: Exception) {
-                Log.w("Repository", L.f("не удалось прочитать {0}: {1}", f.name, e.javaClass.simpleName))
-            }
-        }
-        return l.distinctBy { it.pl }
-    }
-
     /**
-     * Сохраняет выбранный пользователем файл: плейлист (есть #EXTINF) — как локальный, иначе — как servers.txt.
+     * Сохраняет выбранный пользователем плейлист (есть #EXTINF) как локальный файл.
      * Читать и писать нужно из фонового потока. true — это был плейлист.
      * [key] — «local» или «local:метка». В имени файла метка без префикса «local:»:
      * раньше файл писался как «local_local:метка.m3u», а читался «local_метка.m3u» — выбранный файл «не добавлялся».
@@ -50,8 +34,6 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
             val id = key.removePrefix("local:")
             if (id.isEmpty()) File(ctx.filesDir, "local.m3u").writeText(t)
             else File(ctx.filesDir, "local_$id.m3u").writeText(t)
-        } else {
-            File(ctx.filesDir, "server_IPTV.txt").writeText(t)
         }
         return isPlaylist
     }
