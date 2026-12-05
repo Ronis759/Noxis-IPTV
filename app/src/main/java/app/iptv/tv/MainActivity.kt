@@ -428,6 +428,7 @@ class MainActivity : Activity() {
         favs = PrefSet(prefs.getStringSet("fav", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("fav", HashSet(it)).commit() }
         categories = ChannelCategories(loadCategories()) { saveCategories(it) }
         hiddenGroups = PrefSet(prefs.getStringSet("hg", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("hg", HashSet(it)).commit() }
+        reminders = Reminders.decode(prefs.getString("rem", "") ?: "")
 
         buildHud(); buildOsdPanel(); buildSeek(); buildPanels(); buildSetup(); buildServers(); buildToast(); applyFont()
         LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
@@ -756,7 +757,11 @@ class MainActivity : Activity() {
             if (p != null && c != null) {
                 val n = now()
                 when {
-                    p.s > n -> toast(L.t("Эта передача ещё не вышла"))
+                    p.s > n -> {
+                        // на будущую передачу — напоминание; на синтетическую сетку без программы не ставим
+                        if (epg[c.eid].isNullOrEmpty()) toast(L.t("Для текущего канала нет программы передач"))
+                        else { toggleReminder(c, p); renderProgs(pos) }
+                    }
                     p.s <= n && n < p.e -> { playChan(c); closePanels() }
                     else -> { if (cur !== c) cur = c; playArch(p); closePanels() }
                 }
@@ -1784,10 +1789,12 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Передачи архива одним списком: сверху свежие, ниже — в прошлое. Колонки дней нет: дата стоит
-     * в начале каждой строки («сегодня», «вчера» или «дд.мм») и рисуется акцентным цветом.
+     * Передачи канала одним списком: от прошлых к будущим. Сверху — архив, ниже — текущая передача
+     * и телепрограмма вперёд. Колонки дней нет: дата стоит в начале каждой строки («сегодня», «вчера»,
+     * «завтра» или «дд.мм») и рисуется акцентным цветом.
+     * [select] — какую строку выделить после обновления списка (по умолчанию — текущую передачу).
      */
-    private fun renderProgs() {
+    private fun renderProgs(select: Int? = null) {
         val c = guide ?: cur ?: return
         val n = now()
         val days = minOf(if (c.days > 0) c.days else 7, 14)
@@ -1796,32 +1803,35 @@ class MainActivity : Activity() {
         val cal = Calendar.getInstance()
         cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
         val dayStart = cal.timeInMillis / 1000
-        cal.add(Calendar.DAY_OF_YEAR, 1)
-        val dayEnd = cal.timeInMillis / 1000   // программы следующих дней в архив не попадают
         var l = (epg[c.eid] ?: emptyList())
-            .filter { it.e > it.s && it.e > lim && it.s < dayEnd }
-            .sortedByDescending { it.s }
+            .filter { it.e > it.s && it.e > lim }
+            .sortedBy { it.s }
         // программы передач нет совсем — почасовая сетка на сегодня
         if (l.isEmpty()) l = (0 until 24)
             .map { Prog(dayStart + it * 3600L, dayStart + (it + 1) * 3600L, L.t("Эфир ") + hm(dayStart + it * 3600L)) }
-            .sortedByDescending { it.s }
+            .sortedBy { it.s }
         val today = dayOf(n)
         val yesterday = dayOf(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.timeInMillis / 1000)
+        val tomorrow = dayOf(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis / 1000)
         val df = SimpleDateFormat("dd.MM", Locale.getDefault())
         fun dateLabel(t: Long): String = when (dayOf(t)) {
             today -> L.t("сегодня")
             yesterday -> L.t("вчера")
+            tomorrow -> L.t("завтра")
             else -> df.format(Date(t * 1000))
         }
         ad(progList).set(l.map { p ->
             val fut = p.s > n; val live = p.s <= n && n < p.e
             Row(title = p.title,
                 sub = hm(p.s) + "–" + hm(p.e) + when { live -> L.t(" · в эфире"); fut -> L.t(" · ещё не было"); else -> "" },
-                tag = p, dim = fut, date = dateLabel(p.s))
+                tag = p, dim = fut, date = dateLabel(p.s),
+                mark = if (fut && hasReminder(c, p)) "⏰" else "")
         })
         var i = l.indexOfFirst { it.s <= n && n < it.e }
-        if (i < 0) i = l.indexOfFirst { it.s <= n }   // текущей передачи нет — ближайшая прошедшая
-        progList.setSelection(i.coerceAtLeast(0))
+        if (i < 0) i = l.indexOfFirst { it.s > n }   // текущей передачи нет — первая будущая
+        if (i < 0) i = l.lastIndex                    // будущих нет — последняя прошедшая
+        val at = (select ?: i).coerceIn(0, (l.size - 1).coerceAtLeast(0))
+        progList.setSelection(at)
     }
 
     /** Номер дня в местном времени (yyyyMMdd) — чтобы «сегодня» и «вчера» не зависели от перехода через полночь. */
@@ -2521,10 +2531,16 @@ class MainActivity : Activity() {
         osdDesc.text = p.description
         osdScroll.visibility = if (p.description.isNotEmpty()) View.VISIBLE else View.GONE
         osdScroll.scrollTo(0, 0)
-        val many = archivedPrograms(c, p).size > 1
+        val many = osdPrograms(c, p).size > 1
+        val fut = p.s > now()
         val play = canPlayOsd(p)
-        osdHint.text = (if (many) "◄ ► — " + L.t("другие передачи архива") else "") +
-            (if (play) (if (many) "   ·   " else "") + "OK — " + L.t("Смотреть") else "")
+        val ok = when {
+            fut -> if (hasReminder(c, p)) L.t("OK — снять напоминание") else L.t("OK — напомнить")
+            play -> "OK — " + L.t("Смотреть")
+            else -> ""
+        }
+        osdHint.text = (if (many) "◄ ► — " + L.t("другие передачи") else "") +
+            (if (ok.isNotEmpty()) (if (many) "   ·   " else "") + ok else "")
         osdHint.visibility = if (osdHint.text.isEmpty()) View.GONE else View.VISIBLE
     }
 
@@ -2536,26 +2552,35 @@ class MainActivity : Activity() {
         return Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
     }
 
-    /** OK в развёрнутой панели: включает показанную передачу из архива, иначе просто сворачивает панель. */
+    /** OK в развёрнутой панели: на будущей передаче ставит/снимает напоминание, на прошедшей — включает архив. */
     private fun okOsd() {
         val p = osdProg ?: return
+        val c = cur ?: return
+        if (p.s > now()) {
+            toggleReminder(c, p)
+            fillOsdBig(p)
+            return
+        }
         if (canPlayOsd(p)) playArch(p) else collapseOsd()
     }
 
-    /** Передачи канала, доступные в архиве (уже закончились), по времени. */
-    private fun archivedPrograms(c: Channel, base: Prog): List<Prog> {
+    /**
+     * Передачи канала для панели описания: прошедшие, доступные в архиве, текущая и будущие.
+     * Сортировка по времени — ◄ уводит в прошлое, ► — в будущее.
+     */
+    private fun osdPrograms(c: Channel, base: Prog): List<Prog> {
         val n = now()
         val l = (epg[c.eid] ?: emptyList())
-            .filter { it.e <= n && Iptv.arcCandidates(c, it.s, it.e, ctype).isNotEmpty() }
+            .filter { it.e > n || Iptv.arcCandidates(c, it.s, it.e, ctype).isNotEmpty() }
             .sortedBy { it.s }
         return if (l.none { it.s == base.s && it.e == base.e }) (l + base).sortedBy { it.s } else l
     }
 
-    /** ◄ ► в развёрнутой панели: предыдущая / следующая передача архива этого канала. */
+    /** ◄ ► в развёрнутой панели: предыдущая / следующая передача этого канала (архив — текущая — будущее). */
     private fun stepOsdArchive(dir: Int) {
         val c = cur ?: return
         val p = osdProg ?: return
-        val l = archivedPrograms(c, p)
+        val l = osdPrograms(c, p)
         val i = l.indexOfFirst { it.s == p.s && it.e == p.e }
         if (l.size <= 1) {
             if (!osdNoArchHint) { osdNoArchHint = true; toast(L.t("Архив для этого канала недоступен")) }
@@ -2563,7 +2588,7 @@ class MainActivity : Activity() {
         }
         val j = i + dir
         if (i < 0 || j !in l.indices) {
-            toast(if (dir < 0) L.t("Раньше передач в архиве нет") else L.t("Позже передач в архиве нет"))
+            toast(if (dir < 0) L.t("Раньше передач нет") else L.t("Позже передач нет"))
             return
         }
         osdProg = l[j]
@@ -3680,6 +3705,77 @@ class MainActivity : Activity() {
         }, haveData)
     }
 
+    /* ---------- напоминания о передачах ---------- */
+    private var reminders: List<Reminders.Item> = emptyList()
+    private val remQueue = java.util.ArrayDeque<Reminders.Item>()
+    private var remDialogShowing = false
+    private val remTick: Runnable = object : Runnable {
+        override fun run() { checkReminders(); ui.postDelayed(this, 10_000L) }
+    }
+
+    /** Сохраняет напоминания сразу: при обновлении приложения процесс может быть убит до асинхронной записи. */
+    private fun saveReminders() {
+        prefs.edit().putString("rem", Reminders.encode(reminders)).commit()
+    }
+
+    /**
+     * Проверяет напоминания: просроченные тихо удаляет, наступившие ставит в очередь на показ.
+     * Вызывается при старте и раз в 10 секунд, пока приложение на экране.
+     */
+    private fun checkReminders() {
+        val t = now()
+        val alive = Reminders.alive(reminders, t)
+        if (alive.size != reminders.size) { reminders = alive; saveReminders() }
+        for (r in Reminders.due(reminders, t)) {
+            if (remQueue.none { it.okey == r.okey && it.s == r.s }) remQueue.addLast(r)
+        }
+        showNextReminder()
+    }
+
+    /** Показывает окно с ближайшим наступившим напоминанием; следующие — после закрытия текущего. */
+    private fun showNextReminder() {
+        if (remDialogShowing || remQueue.isEmpty()) return
+        val r = remQueue.removeFirst()
+        if (r.e <= now()) { ui.post { showNextReminder() }; return }
+        // напоминание показываем один раз: из настроек убираем
+        reminders = Reminders.remove(reminders, r.okey, r.s)
+        saveReminders()
+        remDialogShowing = true
+        val ch = chans.firstOrNull { it.okey == r.okey }
+        val name = ch?.name ?: r.name
+        val msg = L.f("Сейчас начинается: {0}", r.title) + "\n" +
+            hm(r.s) + "–" + hm(r.e) + (if (name.isNotEmpty()) "\n" + name else "")
+        val b = android.app.AlertDialog.Builder(this, R.style.GlassDialog)
+            .setTitle("⏰ " + L.t("Напоминание"))
+            .setMessage(msg)
+        if (ch != null) b.setPositiveButton(L.t("Перейти на канал")) { _, _ ->
+            if (ch !== cur) { setZap(); playChan(ch) }
+            closePanels()
+        }
+        b.setNegativeButton(L.t("Закрыть"), null)
+        val d = b.create()
+        d.setOnDismissListener {
+            remDialogShowing = false
+            ui.post { showNextReminder() }
+        }
+        d.show()
+    }
+
+    /** Установлено ли напоминание на передачу [p] канала [c]. */
+    private fun hasReminder(c: Channel, p: Prog): Boolean =
+        Reminders.contains(reminders, c.okey, p.s)
+
+    /** Ставит или снимает напоминание на будущую передачу. false — передача уже началась. */
+    private fun toggleReminder(c: Channel, p: Prog): Boolean {
+        if (p.s <= now()) return false
+        val had = hasReminder(c, p)
+        val item = Reminders.Item(c.okey, p.s, p.e, c.name, p.title)
+        reminders = Reminders.toggle(reminders, item)
+        saveReminders()
+        toast(if (had) L.f("Напоминание снято: {0}", p.title) else L.f("Напоминание установлено: {0}", p.title))
+        return true
+    }
+
     /* ---------- тихое автообновление программы ---------- */
     private val epgBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private val epgTick: Runnable = object : Runnable {
@@ -3987,6 +4083,7 @@ class MainActivity : Activity() {
         super.onStop()
         started = false
         ui.removeCallbacks(epgTick)
+        ui.removeCallbacks(remTick)
         saveArcPos()
         ui.removeCallbacks(retryRun); ui.removeCallbacks(stallRun)
         player.playWhenReady = false
@@ -3996,6 +4093,8 @@ class MainActivity : Activity() {
         started = true
         // вернулись в приложение (или запустили его): через пару секунд проверяем, не устарела ли программа, и дальше — раз в 30 минут
         ui.removeCallbacks(epgTick); ui.postDelayed(epgTick, 3000)
+        // напоминания проверяем чаще: в момент начала передачи и на возврате в приложение
+        ui.removeCallbacks(remTick); ui.postDelayed(remTick, 2500)
         val c = cur
         if (c != null) {
             if (arch == null) startUrl(c.url) else player.playWhenReady = true
