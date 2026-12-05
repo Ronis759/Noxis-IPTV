@@ -52,6 +52,11 @@ class TransferCodeTest {
         assertEquals(listOf(TransferCode.Item("", "https://example.com/a.m3u")), got)
     }
 
+    @Test fun decode_accepts_leading_tab_for_empty_name() {
+        val got = TransferCode.decodePayload("\thttps://example.com/a.m3u")
+        assertEquals(listOf(TransferCode.Item("", "https://example.com/a.m3u")), got)
+    }
+
     @Test fun decode_skips_empty_and_broken_lines() {
         val got = TransferCode.decodePayload("\n\t\nИмя\t\nИмя2\thttps://example.com/a.m3u\r\n")
         assertEquals(listOf(TransferCode.Item("Имя2", "https://example.com/a.m3u")), got)
