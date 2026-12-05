@@ -93,6 +93,12 @@ class MainActivity : Activity() {
     private lateinit var bufView: ProgressBar
     private lateinit var hudBar: ProgressBar
     private lateinit var hudN: TextView
+    private lateinit var hudBadges: LinearLayout
+    private lateinit var badgeRes: TextView
+    private lateinit var badgeVCodec: TextView
+    private lateinit var badgeACodec: TextView
+    private lateinit var badgeBitrate: TextView
+    private lateinit var badgeFps: TextView
     private var lastHoldSeek = 0L
     private lateinit var toastTv: TextView
     private lateinit var chPanel: LinearLayout
@@ -397,6 +403,11 @@ class MainActivity : Activity() {
                 toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
             }
         })
+        player.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (hudBox.visibility == View.VISIBLE) updateStreamBadges()
+            }
+        })
         // TextureView вместо SurfaceView: из кадра делается размытие под панелями — всегда при включённом стекле
         Glass.frostVideo = Glass.on
         pv = if (Glass.frostVideo) (layoutInflater.inflate(R.layout.player_view, root, false) as PlayerView) else PlayerView(this)
@@ -509,6 +520,27 @@ class MainActivity : Activity() {
         hudN = TextView(this).apply { textSize = 16f; setTextColor(Theme.gray); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         hudP.maxLines = 1; hudP.ellipsize = TextUtils.TruncateAt.END
         hudLeft = TextView(this).apply { textSize = 16f; setTextColor(Theme.gray); maxLines = 1; visibility = View.GONE }
+        // бейджи потока: разрешение, кодеки, битрейт, fps — справа от названия канала
+        fun badge(): TextView = TextView(this).apply {
+            textSize = 12f; setTextColor(Theme.gray)
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            background = Glass.bg(Theme.card, Theme.card, 6f)
+        }
+        badgeRes = badge(); badgeVCodec = badge(); badgeACodec = badge(); badgeBitrate = badge(); badgeFps = badge()
+        hudBadges = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps)) {
+                addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+                b.visibility = View.GONE
+            }
+        }
+        val hudTitleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(hudT, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(hudBadges)
+        }
         val hudRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(hudP, LinearLayout.LayoutParams(0, -2, 1f))
@@ -522,7 +554,7 @@ class MainActivity : Activity() {
         // описание передачи показывается не в плашке, а в отдельной панели над ней
         val hudCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(hudT); addView(hudRow)
+            addView(hudTitleRow); addView(hudRow)
             addView(hudBar, LinearLayout.LayoutParams(-1, dp(6)).apply { topMargin = dp(6); bottomMargin = dp(4) })
             addView(hudN)
         }
@@ -1688,6 +1720,72 @@ class MainActivity : Activity() {
             hudLeft.text = leftLabel(p.e - t); hudLeft.visibility = View.VISIBLE
         } else if (a != null) updateHudProgress()
         else { hudBar.visibility = View.GONE; hudLeft.visibility = View.GONE }
+        updateStreamBadges()
+    }
+
+    /** Обновляет бейджи потока (разрешение, кодеки, битрейт, fps) по текущим трекам ExoPlayer. */
+    private fun updateStreamBadges() {
+        fun show(b: TextView, text: String) {
+            if (text.isNotEmpty()) { b.text = text; b.visibility = View.VISIBLE } else b.visibility = View.GONE
+        }
+        var w = 0; var h = 0
+        val vs = player.videoSize
+        if (vs.width > 0 && vs.height > 0) { w = vs.width; h = vs.height }
+        val res = when {
+            h >= 2160 -> "4K"
+            h >= 1440 -> "1440p"
+            h >= 1080 -> "1080p"
+            h >= 720 -> "720p"
+            h >= 480 -> "480p"
+            h > 0 -> "${h}p"
+            else -> ""
+        }
+        show(badgeRes, res)
+
+        var vCodec = ""; var aCodec = ""; var bitrate = 0; var fps = 0f
+        for (g in player.currentTracks.groups) {
+            if (!g.isSelected) continue
+            val f = if (g.length > 0) g.getTrackFormat(0) else null
+            if (f == null) continue
+            when (g.type) {
+                androidx.media3.common.C.TRACK_TYPE_VIDEO -> {
+                    if (vCodec.isEmpty()) vCodec = codecName(f.sampleMimeType ?: f.codecs ?: "")
+                    if (bitrate <= 0) bitrate = f.bitrate
+                    if (fps <= 0f) fps = f.frameRate
+                }
+                androidx.media3.common.C.TRACK_TYPE_AUDIO -> {
+                    if (aCodec.isEmpty()) aCodec = codecName(f.sampleMimeType ?: f.codecs ?: "")
+                    if (bitrate <= 0) bitrate = f.bitrate
+                }
+            }
+        }
+        // если битрейт не нашли в треках — берём из videoSize? оставляем 0
+        show(badgeVCodec, vCodec)
+        show(badgeACodec, aCodec)
+        show(badgeBitrate, if (bitrate > 0) String.format(java.util.Locale.US, "%.1f Мбит/с", bitrate / 1_000_000f) else "")
+        show(badgeFps, if (fps > 0f) String.format(java.util.Locale.US, "%.0f fps", fps) else "")
+        // если ни одного бейджа — скрываем контейнер
+        hudBadges.visibility = if (badgeRes.visibility == View.VISIBLE || badgeVCodec.visibility == View.VISIBLE ||
+            badgeACodec.visibility == View.VISIBLE || badgeBitrate.visibility == View.VISIBLE ||
+            badgeFps.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+    }
+
+    private fun codecName(mime: String): String {
+        val m = mime.lowercase()
+        return when {
+            m.contains("avc") || m.contains("h264") -> "H.264"
+            m.contains("hevc") || m.contains("h265") -> "H.265"
+            m.contains("av01") || m.contains("av1") -> "AV1"
+            m.contains("vp9") -> "VP9"
+            m.contains("vp8") -> "VP8"
+            m.contains("mp4a") || m.contains("aac") -> "AAC"
+            m.contains("ac-3") || m.contains("ac3") -> "AC3"
+            m.contains("eac-3") || m.contains("eac3") -> "EAC3"
+            m.contains("opus") -> "Opus"
+            m.contains("mp3") -> "MP3"
+            mime.isNotEmpty() -> mime.substringAfterLast('/').uppercase()
+            else -> ""
+        }
     }
 
     private fun hud() {
