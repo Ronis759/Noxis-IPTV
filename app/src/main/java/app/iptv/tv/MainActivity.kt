@@ -1100,6 +1100,19 @@ class MainActivity : Activity() {
             setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             background = focusBg(Theme.field, Theme.stroke, Theme.fieldFocus)
             setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+            // Пульт: поле должно получать фокус и открывать экранную клавиатуру (на ТВ она не появляется сама).
+            isFocusable = true; isFocusableInTouchMode = true; isClickable = true
+            onFocusChangeListener = View.OnFocusChangeListener { v, has ->
+                if (!has) hideKeyboardFor(v)
+            }
+            setOnClickListener { showKeyboard(this) }
+            setOnKeyListener { v, k, e ->
+                if (e.action == KeyEvent.ACTION_DOWN &&
+                    (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                    showKeyboard(v); true
+                } else false
+            }
         }
         fun label(t: String) = TextView(this).apply {
             text = t; textSize = 12f; setTextColor(gray); setPadding(dp(2), dp(8), 0, dp(3))
@@ -1220,12 +1233,19 @@ class MainActivity : Activity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setOnClickListener {
                 val open = epgBox.visibility != View.VISIBLE
+                val hadFocus = epgBox.hasFocus()
                 epgBox.visibility = if (open) View.VISIBLE else View.GONE
                 if (open) {
                     tzBox.visibility = View.GONE
                     btTzSection.text = "▸  " + L.t("Часовой пояс телепрограммы")
-                }
+                    // поле и есть смысл этого блока — сразу ставим в него фокус
+                    etEpg.post { etEpg.requestFocus() }
+                } else if (hadFocus) requestFocus()
                 text = (if (open) "▾  " else "▸  ") + L.t("Программа передач (необязательно)")
+            }
+            setOnKeyListener { _, k, e ->
+                if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
+                    epgBox.visibility == View.VISIBLE) { etEpg.requestFocus(); true } else false
             }
         }
         btTzSection = small(tvButton("")).apply {
@@ -1233,19 +1253,25 @@ class MainActivity : Activity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setOnClickListener {
                 val open = tzBox.visibility != View.VISIBLE
+                val hadFocus = tzBox.hasFocus()
                 tzBox.visibility = if (open) View.VISIBLE else View.GONE
                 if (open) {
                     epgBox.visibility = View.GONE
                     btEpgSection.text = "▸  " + L.t("Программа передач (необязательно)")
-                }
+                    etTz.post { etTz.requestFocus() }
+                } else if (hadFocus) requestFocus()
                 text = (if (open) "▾  " else "▸  ") + L.t("Часовой пояс телепрограммы")
+            }
+            setOnKeyListener { _, k, e ->
+                if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
+                    tzBox.visibility == View.VISIBLE) { etTz.requestFocus(); true } else false
             }
         }
         advBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            addView(btEpgSection); addView(epgBox)
-            addView(btTzSection); addView(tzBox)
+            addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
+            addView(btTzSection); addView(tzBox, LinearLayout.LayoutParams(-1, -2))
         }
         btAdv = small(tvButton("")).apply { setOnClickListener { setAdvanced(advBox.visibility != View.VISIBLE) } }
 
@@ -1347,7 +1373,7 @@ class MainActivity : Activity() {
         section(L.t("Источник")) {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
             addView(btFileSrc); addView(btUrlSrc); addView(btServer)
-            addView(btAdv); addView(advBox); addView(btApply)
+            addView(btAdv); addView(advBox, LinearLayout.LayoutParams(-1, -2)); addView(btApply)
         }
         section(L.t("Обновление")) { addView(btReload); addView(btUpd); addView(tvUpdStat); addView(tvStat) }
         section(L.t("Воспроизведение")) { addView(btType); addView(btOk); addView(btZap); addView(btSound); addView(btFindCh) }
@@ -2058,6 +2084,7 @@ class MainActivity : Activity() {
     private fun closeSetup() {
         if (chans.isEmpty() && etPl.text.toString().trim().isEmpty()) { toast(L.t("Выберите сервер или впишите ссылку на плейлист")); return }
         applySource()
+        hideKeyboardFor(setup)
         closePanels()
     }
 
@@ -2289,6 +2316,21 @@ class MainActivity : Activity() {
         if (!::etFind.isInitialized) return
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
         imm.hideSoftInputFromWindow(etFind.windowToken, 0)
+    }
+
+    /** Показывает экранную клавиатуру для поля ввода: на ТВ по одному фокусу она не открывается. */
+    private fun showKeyboard(v: View) {
+        v.post {
+            if (!v.hasFocus()) v.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return@post
+            imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    /** Прячет клавиатуру, когда фокус уходит с поля ввода на кнопку. */
+    private fun hideKeyboardFor(v: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(v.windowToken, 0)
     }
 
     private val numRun = Runnable { commitNum() }
