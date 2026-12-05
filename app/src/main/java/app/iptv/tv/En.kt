@@ -326,6 +326,8 @@ object En {
         "Категория уже существует или имя пустое" to "Category already exists or the name is empty",
         "▣ Добавить в категорию" to "▣ Add to category",
         "Добавить плейлист" to "Add playlist",
+        "Добавить открытый плейлист" to "Add public playlist",
+        "Открытые каналы" to "Public channels",
         "＋ Добавить плейлист" to "＋ Add playlist",
         "Название плейлиста" to "Playlist name",
         "Ссылка на M3U (необязательно)" to "M3U link (optional)",

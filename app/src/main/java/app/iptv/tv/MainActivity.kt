@@ -70,6 +70,8 @@ private const val RC_PERM = 10
 private const val RC_SERVERS = 11
 /** Сколько источников (плейлистов) можно подключить одновременно. */
 private const val MAX_SOURCES = Sources.MAX
+/** Открытый плейлист публичных каналов: добавляется кнопкой в настройках → Источник. */
+private const val OPEN_PLAYLIST_URL = "https://ronis759.github.io/IPTV-playlist/IPTV-playlist.m3u"
 /** Ключ выбора источника в списке групп: «src:<ключ>» или «src:<ключ>\u0001<группа>». */
 private const val SRC_PREFIX = "src:"
 private const val SRC_SEP = "\u0001"
@@ -116,6 +118,7 @@ class MainActivity : Activity() {
     private lateinit var tvStat: TextView
     private lateinit var tvSrv: TextView
     private lateinit var btServer: Button
+    private lateinit var btOpenPlaylist: Button
     private lateinit var btFileSrc: Button
     private lateinit var btUrlSrc: Button
     private var pendingLocalPlaylistName = ""
@@ -1178,6 +1181,15 @@ class MainActivity : Activity() {
         btServer = small(tvButton(L.t("Выбрать из списка серверов"))).apply {
             setOnClickListener { showServersDialog() }
         }
+        // яркая кнопка: сразу подключает открытый плейлист публичных каналов
+        btOpenPlaylist = small(tvButton(L.t("Добавить открытый плейлист"))).apply {
+            textSize = 17f
+            setTextColor(ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(Theme.onAccent, Theme.onAccent)))
+            background = Glass.bg(Theme.accent, focusFill(), 8f)
+            setOnClickListener { addOpenPlaylist() }
+        }
         val btReload = small(tvButton(L.t("Обновить плейлист"))).apply {
             setOnClickListener { if (applySource(true) == 2) closePanels() }
         }
@@ -1372,6 +1384,7 @@ class MainActivity : Activity() {
         // ----- Раскрывающиеся вкладки (порядок на экране) -----
         section(L.t("Источник")) {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
+            addView(btOpenPlaylist)
             addView(btFileSrc); addView(btUrlSrc); addView(btServer)
             addView(btAdv); addView(advBox, LinearLayout.LayoutParams(-1, -2)); addView(btApply)
         }
@@ -2762,6 +2775,15 @@ class MainActivity : Activity() {
         if (cur.size >= MAX_SOURCES) { toast(L.t("Можно добавить не больше 10 источников")); return false }
         setSelected(Sources.add(cur, key) ?: return false)
         return true
+    }
+
+    /** «Добавить открытый плейлист»: подключает публичный список каналов и сразу его загружает. */
+    private fun addOpenPlaylist() {
+        if (!addSource(OPEN_PLAYLIST_URL)) return
+        savePlaylist(L.t("Открытые каналы"), OPEN_PLAYLIST_URL, "")
+        toast(L.t("Плейлист добавлен"))
+        closePanels()
+        loadAll(false)
     }
 
     /** «Выбрать из файла (M3U)»: системный выбор файла, затем файл копируется в память приложения. */
