@@ -267,6 +267,7 @@ class MainActivity : Activity() {
     private lateinit var btStart: Button
     private lateinit var btOpenMode: Button   // что показывать при открытии списка: каналы или группы
     private lateinit var btZap: Button
+    private lateinit var btWrap: Button
     private lateinit var btOk: Button
     // долгое нажатие: кнопка с назначенным долгим действием ждёт отпускания (короткое действие) или 0,5 с (долгое)
     private var longKey = 0           // код (нормализованный) кнопки, которая сейчас держится; 0 — нет
@@ -1347,6 +1348,14 @@ class MainActivity : Activity() {
             }
         }
 
+        btWrap = small(tvButton(wrapLabel())).apply {
+            setOnClickListener {
+                val opts = listOf(L.t("Нет"), L.t("Да"))
+                showChoiceOverlay(L.t("Прокрутка списка каналов"), opts, if (zapWrap()) 1 else 0) {
+                    prefs.edit().putBoolean("zapwrap", it == 1).apply(); text = wrapLabel()
+                }
+            }
+        }
         // ----- Список каналов -----
         btSort = small(tvButton("")).apply {
             setOnClickListener {
@@ -1551,7 +1560,7 @@ class MainActivity : Activity() {
 
         // Tab 1: Воспроизведение
         tab(L.t("Воспроизведение")) {
-            addView(btType); addView(btOk); addView(btZap); addView(btSound)
+            addView(btType); addView(btOk); addView(btZap); addView(btWrap); addView(btSound)
         }
 
         // Tab 2: Оформление
@@ -2306,6 +2315,7 @@ class MainActivity : Activity() {
         btStart.text = startLabel()
         btOpenMode.text = openModeLabel()
         btZap.text = zapLabel()
+        btWrap.text = wrapLabel()
         btOk.text = okLabel()
         btDim.text = dimLabel()
         btFont.text = fontLabel()
@@ -3051,6 +3061,9 @@ class MainActivity : Activity() {
 
     private fun zapLabel() = L.t("Листать ↑/↓: ") + if (zapByList()) L.t("по выбранному списку (группа, избранное)") else L.t("по всем каналам, по порядку номеров")
 
+    private fun zapWrap() = prefs.getBoolean("zapwrap", false)
+
+    private fun wrapLabel() = L.t("Прокрутка списка каналов: ") + if (zapWrap()) L.t("да") else L.t("нет")
     /** Запоминает, из какого списка выбран канал: дальше ↑/↓ листают именно его. */
     private fun setZap() { zapGrp = grp; zapSnap = shown }
 
@@ -3083,7 +3096,12 @@ class MainActivity : Activity() {
         if (l.isEmpty()) return
         val i = l.indexOfFirst { it === cur }
         val n: Channel
-        if (i >= 0) n = l[(i + d + l.size) % l.size]
+        if (i >= 0) {
+            val ni = i + d
+            n = if (ni in l.indices) l[ni]
+                else if (zapWrap()) l[(ni + l.size) % l.size]
+                else return   // без замыкания — стоим на краю списка
+        }
         else {
             // текущего канала нет в списке (например, убран из избранного): берём ближайший канал списка в нужную сторону по общему порядку
             val inList = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Channel, Boolean>()).apply { addAll(l) }
@@ -4337,6 +4355,17 @@ class MainActivity : Activity() {
             // ↑ на первом канале: не уводим фокус на левую полосу (настройки) — ничего не делаем
             if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_UP && chList.selectedItemPosition <= 0) {
                 if (findActive) etFind.requestFocus()
+                else if (zapWrap() && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && shown.isNotEmpty()) {
+                    val pos = shown.lastIndex
+                    setZap(); playChan(shown[pos]); chList.setSelection(pos)
+                }
+                return true
+            }
+            // ↓ на последнем канале списка: замыкаем на первый
+            if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_DOWN && shown.isNotEmpty() && chList.selectedItemPosition >= shown.lastIndex) {
+                if (zapWrap() && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                    setZap(); playChan(shown[0]); chList.setSelection(0)
+                }
                 return true
             }
             if (k == KeyEvent.KEYCODE_BACK) {
