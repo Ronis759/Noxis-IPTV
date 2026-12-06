@@ -2046,8 +2046,8 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Передачи канала одним списком по убыванию времени: сверху — будущие, в середине — текущая,
-     * ниже — архив (прошлые). Колонки дней нет: дата стоит в начале каждой строки («сегодня», «вчера»,
+     * Передачи канала одним списком по возрастанию времени: сверху — архив (прошлые), в середине — текущая,
+     * ниже — будущие. Колонки дней нет: дата стоит в начале каждой строки («сегодня», «вчера»,
      * «завтра» или «дд.мм») и рисуется цветом состояния.
      * [select] — какую передачу выделить после обновления списка (по умолчанию — текущую, по центру).
      */
@@ -2062,11 +2062,11 @@ class MainActivity : Activity() {
         val dayStart = cal.timeInMillis / 1000
         var l = (epg[c.eid] ?: emptyList())
             .filter { it.e > it.s && it.e > lim }
-            .sortedByDescending { it.s }
+            .sortedBy { it.s }
         // программы передач нет совсем — почасовая сетка на сегодня
         if (l.isEmpty()) l = (0 until 24)
             .map { Prog(dayStart + it * 3600L, dayStart + (it + 1) * 3600L, L.t("Эфир ") + hm(dayStart + it * 3600L)) }
-            .sortedByDescending { it.s }
+            .sortedBy { it.s }
         val today = dayOf(n)
         val yesterday = dayOf(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.timeInMillis / 1000)
         val tomorrow = dayOf(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis / 1000)
@@ -2086,8 +2086,8 @@ class MainActivity : Activity() {
                 mark = if (fut && hasReminder(c, p)) "⏰" else "")
         })
         var i = l.indexOfFirst { it.s <= n && n < it.e }
-        if (i < 0) i = l.indexOfLast { it.s > n }   // текущей нет — ближайшая будущая (список по убыванию)
-        if (i < 0) i = 0                             // будущих нет — самая свежая прошедшая
+        if (i < 0) i = l.indexOfFirst { it.s > n }   // текущей нет — ближайшая будущая (список по возрастанию)
+        if (i < 0) i = l.lastIndex                     // будущих нет — самая свежая прошедшая
         val sel = select?.let { s -> l.indexOfFirst { it === s } }?.takeIf { it >= 0 } ?: i
         val at = sel.coerceIn(0, (l.size - 1).coerceAtLeast(0))
         progList.setSelection(at)
