@@ -603,6 +603,20 @@ class MainActivity : Activity() {
         val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         lp.setMargins(dp(20), 0, dp(20), dp(28))
         root.addView(hudBox, lp)
+        // часы: создаём заранее, показываем только при включённой настройке и чистом экране
+        clockView = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = Glass.bg(0x66000000.toInt(), 0x88000000.toInt(), 12f)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            isFocusable = false; isClickable = false
+            visibility = View.GONE
+            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        }
+        root.addView(clockView, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(20), dp(16), 0, 0)
+        })
     }
 
     /** Панель подробного описания передачи: появляется над плашкой канала, плашка остаётся на месте. */
