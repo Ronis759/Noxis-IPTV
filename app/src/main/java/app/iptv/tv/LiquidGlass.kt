@@ -37,21 +37,25 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
         private const val MAX_BOUNCE = 36f
 
         private const val RIM = 0xD9FFFFFF.toInt()
-        private const val GLOW_ALPHA = 0x28
+        private const val GLOW_ALPHA = 0x30
         /**
-         * Пластина тёмная, а не светлая: светлая «вуаль» выбеливала фон под текстом и текст терялся
-         * (особенно тёмный текст на акцентной кнопке). Тёмное стекло приглушает и фон, и текст
-         * одинаково, поэтому контраст сохраняется на любом кадре видео.
+         * Пластина подсвечивает элемент цветом темы: полупрозрачная акцентная заливка с бликом.
+         * Раньше она была тёмной, но это приглушало и фон, и текст; подсветка делает выделение ярче.
+         * Прозрачность небольшая, чтобы белый текст на тёмном фоне и тёмный текст на акцентных
+         * кнопках оставались читаемыми.
          */
-        private const val PLATE_TOP = 0x6605080B
-        private const val PLATE_BOTTOM = 0x2E05080B
-        private const val SHINE_TOP = 0x1FFFFFFF
+        private const val PLATE_TOP_ALPHA = 0x24
+        private const val PLATE_BOTTOM_ALPHA = 0x0C
+        private const val SHINE_TOP = 0x22FFFFFF
         private const val GLOW_RINGS = 12
         private const val FADE_IN = 150L
         private const val FADE_OUT = 130L
         /** Пластина выступает за элемент на столько dp — место под свечение. */
         private const val OUTSET_DP = 8f
         private const val RADIUS_DP = 12f
+
+        /** Цвет темы с прозрачностью [alpha] — заливка пластины (меняется вместе с темой). */
+        private fun plate(alpha: Int): Int = (alpha shl 24) or (Theme.accent and 0xFFFFFF)
 
         /** Включены ли анимации tvOS (Настройки → Оформление). */
         @Volatile var enabled = true
@@ -258,7 +262,7 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), PLATE_TOP, PLATE_BOTTOM, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), plate(PLATE_TOP_ALPHA), plate(PLATE_BOTTOM_ALPHA), Shader.TileMode.CLAMP)
         shine.shader = LinearGradient(0f, 0f, 0f, h * 0.45f, SHINE_TOP, 0x00FFFFFF, Shader.TileMode.CLAMP)
     }
 
