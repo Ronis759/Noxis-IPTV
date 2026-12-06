@@ -355,7 +355,7 @@ class MainActivity : Activity() {
         setContentView(root)
 
         Theme.use(prefs.getString("theme", "teal"))
-        Glass.on = prefs.getBoolean("glass", true) && Theme.current.id != "contrast"
+        Glass.on = prefs.getBoolean("glass", false) && Theme.current.id != "contrast"
         LiquidGlass.enabled = prefs.getBoolean("tvos", true)
         clockOn = prefs.getBoolean("clockon", false)
         clockPos = prefs.getInt("clockpos", 0)
