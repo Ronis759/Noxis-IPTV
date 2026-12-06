@@ -530,13 +530,22 @@ class MainActivity : Activity() {
         hudN = TextView(this).apply { textSize = 16f; setTextColor(Theme.gray); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         hudP.maxLines = 1; hudP.ellipsize = TextUtils.TruncateAt.END
         hudLeft = TextView(this).apply { textSize = 16f; setTextColor(Theme.gray); maxLines = 1; visibility = View.GONE }
-        // бейджи потока: разрешение, кодеки, битрейт, fps — справа от названия канала
-        fun badge(): TextView = TextView(this).apply {
-            textSize = 12f; setTextColor(Theme.gray)
-            setPadding(dp(7), dp(2), dp(7), dp(2))
-            background = Glass.bg(Theme.card, Theme.card, 6f)
+        // бейджи потока: разрешение, кодеки, битрейт, fps — справа от названия канала.
+        // У каждого свой цвет, чтобы показатели различались с одного взгляда.
+        fun badge(clr: Int): TextView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(clr)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            val fill = (0x2A shl 24) or (clr and 0xFFFFFF)
+            val hot = (0x45 shl 24) or (clr and 0xFFFFFF)
+            background = Glass.bg(fill, hot, 7f)
         }
-        badgeRes = badge(); badgeVCodec = badge(); badgeACodec = badge(); badgeBitrate = badge(); badgeFps = badge()
+        badgeRes = badge(0xFFFFD24A.toInt())        // разрешение — жёлтый
+        badgeVCodec = badge(0xFF4FD1B5.toInt())     // видео — бирюзовый
+        badgeACodec = badge(0xFF6CB6FF.toInt())     // звук — голубой
+        badgeBitrate = badge(0xFFFFA94D.toInt())    // битрейт — оранжевый
+        badgeFps = badge(0xFFFF7AA2.toInt())        // fps — розовый
         hudBadges = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
