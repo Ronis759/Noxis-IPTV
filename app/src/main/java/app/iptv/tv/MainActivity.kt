@@ -815,7 +815,7 @@ class MainActivity : Activity() {
                     p.s > n -> {
                         // на будущую передачу — напоминание; на синтетическую сетку без программы не ставим
                         if (epg[c.eid].isNullOrEmpty()) toast(L.t("Для текущего канала нет программы передач"))
-                        else { toggleReminder(c, p); renderProgs(pos) }
+                        else { toggleReminder(c, p); renderProgs(p) }
                     }
                     p.s <= n && n < p.e -> { playChan(c); closePanels() }
                     else -> { if (cur !== c) cur = c; playArch(p); closePanels() }
@@ -2035,12 +2035,12 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Передачи канала одним списком: от прошлых к будущим. Сверху — архив, ниже — текущая передача
-     * и телепрограмма вперёд. Колонки дней нет: дата стоит в начале каждой строки («сегодня», «вчера»,
-     * «завтра» или «дд.мм») и рисуется акцентным цветом.
-     * [select] — какую строку выделить после обновления списка (по умолчанию — текущую передачу).
+     * Передачи канала одним списком по убыванию времени: сверху — будущие, в середине — текущая,
+     * ниже — архив (прошлые). Колонки дней нет: дата стоит в начале каждой строки («сегодня», «вчера»,
+     * «завтра» или «дд.мм») и рисуется цветом состояния.
+     * [select] — какую передачу выделить после обновления списка (по умолчанию — текущую, по центру).
      */
-    private fun renderProgs(select: Int? = null) {
+    private fun renderProgs(select: Prog? = null) {
         val c = guide ?: cur ?: return
         val n = now()
         val days = minOf(if (c.days > 0) c.days else 7, 14)
@@ -2051,11 +2051,11 @@ class MainActivity : Activity() {
         val dayStart = cal.timeInMillis / 1000
         var l = (epg[c.eid] ?: emptyList())
             .filter { it.e > it.s && it.e > lim }
-            .sortedBy { it.s }
+            .sortedByDescending { it.s }
         // программы передач нет совсем — почасовая сетка на сегодня
         if (l.isEmpty()) l = (0 until 24)
             .map { Prog(dayStart + it * 3600L, dayStart + (it + 1) * 3600L, L.t("Эфир ") + hm(dayStart + it * 3600L)) }
-            .sortedBy { it.s }
+            .sortedByDescending { it.s }
         val today = dayOf(n)
         val yesterday = dayOf(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.timeInMillis / 1000)
         val tomorrow = dayOf(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis / 1000)
@@ -2071,13 +2071,27 @@ class MainActivity : Activity() {
             Row(title = p.title,
                 sub = hm(p.s) + "–" + hm(p.e) + when { live -> L.t(" · в эфире"); fut -> L.t(" · ещё не было"); else -> "" },
                 tag = p, dim = fut, date = dateLabel(p.s),
+                kind = when { live -> Row.KIND_LIVE; fut -> Row.KIND_FUTURE; else -> Row.KIND_ARCHIVE },
                 mark = if (fut && hasReminder(c, p)) "⏰" else "")
         })
         var i = l.indexOfFirst { it.s <= n && n < it.e }
-        if (i < 0) i = l.indexOfFirst { it.s > n }   // текущей передачи нет — первая будущая
-        if (i < 0) i = l.lastIndex                    // будущих нет — последняя прошедшая
-        val at = (select ?: i).coerceIn(0, (l.size - 1).coerceAtLeast(0))
+        if (i < 0) i = l.indexOfLast { it.s > n }   // текущей нет — ближайшая будущая (список по убыванию)
+        if (i < 0) i = 0                             // будущих нет — самая свежая прошедшая
+        val sel = select?.let { s -> l.indexOfFirst { it === s } }?.takeIf { it >= 0 } ?: i
+        val at = sel.coerceIn(0, (l.size - 1).coerceAtLeast(0))
         progList.setSelection(at)
+        // при открытии архива текущая передача встаёт по центру списка
+        if (select == null) centerProgRow(at)
+    }
+
+    /** Прокручивает список передач так, чтобы строка [at] встала по центру (у краёв список прижмётся сам). */
+    private fun centerProgRow(at: Int, tries: Int = 3) {
+        progList.post {
+            val h = progList.height
+            val rowH = progList.getChildAt(0)?.height ?: 0
+            if ((h <= 0 || rowH <= 0) && tries > 0) { centerProgRow(at, tries - 1); return@post }
+            if (h > 0 && rowH > 0) progList.setSelectionFromTop(at, ((h - rowH) / 2).coerceAtLeast(0))
+        }
     }
 
     /** Номер дня в местном времени (yyyyMMdd) — чтобы «сегодня» и «вчера» не зависели от перехода через полночь. */
