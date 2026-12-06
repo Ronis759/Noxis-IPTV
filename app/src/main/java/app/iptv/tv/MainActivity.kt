@@ -1139,6 +1139,16 @@ class MainActivity : Activity() {
 
     private fun cardBg(): android.graphics.drawable.Drawable = Glass.bg(Theme.card, Glass.overWhite(Theme.card, 0x38), 14f)
 
+    /** Логотип NOXIS IPTV для окна настроек: фон прозрачный, фокус не перехватывает. */
+    private fun logoView(w: Int, h: Int) = ImageView(this).apply {
+        setImageResource(R.drawable.logo_noxis)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        isFocusable = false; isClickable = false
+        contentDescription = null
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams = LinearLayout.LayoutParams(dp(w), dp(h))
+    }
+
     private fun buildSetup() {
         val gray = Theme.gray
         fun field(h: String) = EditText(this).apply {
@@ -1539,6 +1549,7 @@ class MainActivity : Activity() {
 
         // Tab 7: О программе (включает проверку обновлений)
         tab(L.t("О программе")) {
+            addView(logoView(160, 62), LinearLayout.LayoutParams(dp(160), dp(62)).apply { bottomMargin = dp(10) })
             addView(tvVersion)
             addView(btUpd); addView(tvUpdStat)
             addView(gap())
@@ -1558,11 +1569,19 @@ class MainActivity : Activity() {
             addView(left, LinearLayout.LayoutParams(dp(280), -1))
             // правая область контента
             val right = ScrollView(this@MainActivity).apply {
-                background = cardBg()
                 setPadding(dp(8), 0, dp(8), 0)
                 addView(setupTabsContent, LinearLayout.LayoutParams(-1, -2))
             }
-            addView(right, LinearLayout.LayoutParams(0, -1, 1f))
+            // сверху — логотип программы, ниже — прокручиваемое содержимое выбранной вкладки
+            val rightCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = cardBg()
+                addView(logoView(128, 50), LinearLayout.LayoutParams(dp(128), dp(50)).apply {
+                    leftMargin = dp(18); topMargin = dp(14); bottomMargin = dp(4)
+                })
+                addView(right, LinearLayout.LayoutParams(-1, 0, 1f))
+            }
+            addView(rightCol, LinearLayout.LayoutParams(0, -1, 1f))
         }
 
         val btClose = tvButton(L.t("Закрыть")).apply { gravity = Gravity.CENTER; setOnClickListener { closeSetup() } }
