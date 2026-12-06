@@ -356,6 +356,8 @@ class MainActivity : Activity() {
         Theme.use(prefs.getString("theme", "teal"))
         Glass.on = prefs.getBoolean("glass", true) && Theme.current.id != "contrast"
         LiquidGlass.enabled = prefs.getBoolean("tvos", true)
+        clockOn = prefs.getBoolean("clockon", false)
+        clockPos = prefs.getInt("clockpos", 0)
         reopenSetup = prefs.getBoolean("reopen", false)
         if (reopenSetup) prefs.edit().remove("reopen").apply()
         restoring = prefs.getBoolean("restoring", false)
@@ -1399,6 +1401,9 @@ class MainActivity : Activity() {
         btTvos = small(tvButton(tvosLabel())).apply {
             setOnClickListener { chooseTvos() }
         }
+        btClock = small(tvButton(clockLabel())).apply {
+            setOnClickListener { chooseClock() }
+        }
 
         // ----- Группы каналов: нажатие — показать / скрыть -----
         groupsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1739,6 +1744,7 @@ class MainActivity : Activity() {
             if (p == null && ::player.isInitialized && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
                 ui.postDelayed(showBuf, if (readyMode == null) bufDelayFresh else bufDelayStall)
         }
+        updateClock()
     }
     private fun closePanels() { showPanel(null); updateClock() }
     private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE
@@ -2292,6 +2298,7 @@ class MainActivity : Activity() {
         btLang.text = langLabel()
         btGlass.text = glassLabel()
         btTvos.text = tvosLabel()
+        btClock.text = clockLabel()
         tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
         // новое меню: табы, первый таб "Источники" открыт по умолчанию
         selectSetupTab(0)
@@ -2342,6 +2349,16 @@ class MainActivity : Activity() {
     private fun tvosLabel() =
         if (LiquidGlass.enabled) L.t("Анимации tvOS («жидкое стекло»): вкл")
         else L.t("Анимации tvOS («жидкое стекло»): выкл")
+    private fun clockLabel() =
+        if (clockOn) L.t("Часы: вкл") + " — " + clockPosLabel()
+        else L.t("Часы: выкл")
+
+    private fun clockPosLabel() = when (clockPos) {
+        0 -> L.t("верхний левый")
+        1 -> L.t("верхний правый")
+        2 -> L.t("нижний левый")
+        else -> L.t("нижний правый")
+    }
 
     /** Стекло включается/выключается при построении экрана — пересоздаём активность (список остаётся в [Session]). */
     private fun toggleGlass() {
@@ -2385,6 +2402,24 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun chooseClock() {
+        val opts = listOf(L.t("Часы: выкл"), L.t("Часы: вкл"))
+        showChoice(L.t("Часы"), opts, if (clockOn) 1 else 0) { w ->
+            clockOn = w == 1
+            prefs.edit().putBoolean("clockon", clockOn).apply()
+            btClock.text = clockLabel()
+            updateClock()
+            if (clockOn) {
+                val posNames = listOf(L.t("верхний левый"), L.t("верхний правый"), L.t("нижний левый"), L.t("нижний правый"))
+                showChoice(L.t("Расположение часов"), posNames, clockPos) { p ->
+                    clockPos = p
+                    prefs.edit().putInt("clockpos", clockPos).apply()
+                    btClock.text = clockLabel()
+                    updateClock()
+                }
+            }
+        }
+    }
     /**
      * Выбор цветовой схемы. Цвета задаются при построении интерфейса, поэтому экран пересоздаётся;
      * плейлист и программа передач при этом остаются в [Session] и заново не загружаются (поток запускается снова).
