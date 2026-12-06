@@ -19,9 +19,9 @@ import android.widget.TextView
 /** Масштаб шрифта списков и всплывающих панелей (Настройки → «Размер шрифта»). 1.0 = 100 %. */
 object UiScale { @Volatile var f = 1f }
 
-/** Цвета состояний в архиве: доступно в архиве — зелёный, будущая передача — фиолетовый. */
-private val ARCHIVE_INK = 0xFF5FD98A.toInt()
-private val FUTURE_INK = 0xFFC39BFF.toInt()
+/** Цвета состояний в архиве: доступно в архиве — голубой, будущая передача — серый (цвет темы). */
+private val ARCHIVE_INK = 0xFF7FC8FF.toInt()
+private val FUTURE_INK: Int get() = Theme.gray
 
 /**
  * Строка списка. [prog] — прогресс текущей передачи 0..1 (меньше нуля — без полосы),
