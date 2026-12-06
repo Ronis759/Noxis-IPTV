@@ -105,6 +105,14 @@ class MainActivity : Activity() {
     private lateinit var badgeACodec: TextView
     private lateinit var badgeBitrate: TextView
     private lateinit var badgeFps: TextView
+    private lateinit var clockView: TextView
+    /** Часы в левом верхнем углу: обновляются раз в минуту. */
+    private val tickClock = object : Runnable {
+        override fun run() {
+            if (::clockView.isInitialized) clockView.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            ui.postDelayed(this, 30_000L)
+        }
+    }
     private var lastHoldSeek = 0L
     private lateinit var toastTv: TextView
     private lateinit var chPanel: LinearLayout
@@ -586,6 +594,20 @@ class MainActivity : Activity() {
         val lp = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         lp.setMargins(dp(20), 0, dp(20), dp(28))
         root.addView(hudBox, lp)
+        // часы в левом верхнем углу — поверх видео, но под панелями
+        clockView = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = Glass.bg(0x66000000.toInt(), 0x88000000.toInt(), 12f)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            isFocusable = false; isClickable = false
+            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        }
+        root.addView(clockView, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(20), dp(16), 0, 0)
+        })
+        ui.post(tickClock)
     }
 
     /** Панель подробного описания передачи: появляется над плашкой канала, плашка остаётся на месте. */
@@ -4247,9 +4269,20 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            // ↑ на первом канале: не уводим фокус на левую полосу (настройки) — ничего не делаем
+            // ↑ на первом канале: замыкаем список — переходим на последний (в поиске — обратно в поле)
             if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_UP && chList.selectedItemPosition <= 0) {
                 if (findActive) etFind.requestFocus()
+                else if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && shown.isNotEmpty()) {
+                    val pos = shown.lastIndex
+                    setZap(); playChan(shown[pos]); chList.setSelection(pos)
+                }
+                return true
+            }
+            // ↓ на последнем канале: замыкаем список — переходим на первый
+            if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_DOWN && chList.selectedItemPosition >= shown.lastIndex && shown.isNotEmpty()) {
+                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                    setZap(); playChan(shown[0]); chList.setSelection(0)
+                }
                 return true
             }
             if (k == KeyEvent.KEYCODE_BACK) {
