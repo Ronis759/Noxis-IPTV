@@ -853,6 +853,18 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Theme.deep)
             setPadding(dp(2), dp(16), dp(2), dp(16))
+            // Логотип в левом верхнем углу полосы: ширина — половина полосы (60dp → 30dp)
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.logo_noxis)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                isFocusable = false
+                isClickable = false
+                contentDescription = null
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(30), dp(12)).apply {
+                gravity = Gravity.START
+                bottomMargin = dp(10)
+            })
             addView(railUpd); addView(railSet); addView(railArc); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
@@ -898,19 +910,9 @@ class MainActivity : Activity() {
             addView(grpList, LinearLayout.LayoutParams(0, -1, 1.4f))
             addView(chList, LinearLayout.LayoutParams(0, -1, 2.6f))
         }
-        // Логотип программы в шапке меню каналов — над названием группы и списком.
-        val logo = ImageView(this).apply {
-            setImageResource(R.drawable.logo_noxis)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            isFocusable = false
-            isClickable = false
-            contentDescription = null
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(20), dp(12), dp(20))
-            addView(logo, LinearLayout.LayoutParams(dp(126), dp(49)).apply { bottomMargin = dp(10) })
             addView(findBar)
             addView(chTitle)
             addView(lists, LinearLayout.LayoutParams(-1, 0, 1f))
