@@ -491,9 +491,8 @@ class MainActivity : Activity() {
     /** Вуаль OSD-элементов поверх видео: темнее панелей, чтобы текст читался на яркой сцене. */
     private fun osdVeil(): Int = (0x9E shl 24) or Theme.panel
 
-    /** Фон панели поверх видео: матовое стекло с размытым кадром (стекло включено) или сплошная подложка. */
-    private fun panelBg(v: View): android.graphics.drawable.Drawable =
-        if (Glass.on) Glass.frost(v, panelColor()) else ColorDrawable(panelColor())
+    /** Фон панели списков: сплошная подложка с выбранной прозрачностью — без размытия, как у списка каналов. */
+    private fun panelBg(): android.graphics.drawable.Drawable = ColorDrawable(panelColor())
 
     /** Фон OSD-плашки поверх видео (инфобар, перемотка, номер канала, тост). */
     private fun osdBg(v: View): android.graphics.drawable.Drawable =
@@ -739,7 +738,7 @@ class MainActivity : Activity() {
     private fun panel(title: View, b: ListView, frac: Float, g: Int): LinearLayout {
         val p = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = panelBg(this)
+            background = panelBg()
             setPadding(dp(20), dp(20), dp(20), dp(20))
             visibility = View.GONE
         }
@@ -1152,7 +1151,7 @@ class MainActivity : Activity() {
         panelDim = v.coerceIn(DIM_MIN, 100)
         prefs.edit().putInt("dim", panelDim).apply()
         val c = panelColor()
-        for (p in listOf(chPanel, arPanel)) p.background = panelBg(p)
+        for (p in listOf(chPanel, arPanel)) p.background = panelBg()
         dimOverlay.setBackgroundColor(c)
         btDim.text = dimLabel()
     }
