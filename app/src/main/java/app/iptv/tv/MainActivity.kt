@@ -1569,19 +1569,11 @@ class MainActivity : Activity() {
             addView(left, LinearLayout.LayoutParams(dp(280), -1))
             // правая область контента
             val right = ScrollView(this@MainActivity).apply {
+                background = cardBg()
                 setPadding(dp(8), 0, dp(8), 0)
                 addView(setupTabsContent, LinearLayout.LayoutParams(-1, -2))
             }
-            // сверху — логотип программы, ниже — прокручиваемое содержимое выбранной вкладки
-            val rightCol = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                background = cardBg()
-                addView(logoView(128, 50), LinearLayout.LayoutParams(dp(128), dp(50)).apply {
-                    leftMargin = dp(18); topMargin = dp(14); bottomMargin = dp(4)
-                })
-                addView(right, LinearLayout.LayoutParams(-1, 0, 1f))
-            }
-            addView(rightCol, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(right, LinearLayout.LayoutParams(0, -1, 1f))
         }
 
         val btClose = tvButton(L.t("Закрыть")).apply { gravity = Gravity.CENTER; setOnClickListener { closeSetup() } }
