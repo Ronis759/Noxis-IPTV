@@ -110,9 +110,12 @@ object Updater {
         }
         return try {
             val uri = FileProvider.getUriForFile(a, a.packageName + ".fileprovider", f)
+            // NEW_TASK: установщик открывается в своей задаче, а не поверх нашего экрана.
+            // Иначе после самообновления кнопка «Открыть» поднимает программу в «мёртвой» задаче
+            // (наш корневой экран уже убит вместе с процессом), и она сразу закрывается.
             a.startActivity(Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
             null
         } catch (e: Exception) {
             L.t("На устройстве нет установщика приложений. Установите APK вручную")

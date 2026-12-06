@@ -316,6 +316,16 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        // Программу может запустить установщик обновлений — не корнем своей задачи. Тогда после
+        // закрытия установщика экран закрывается вместе с чужой задачей. Перезапускаем себя
+        // в собственной задаче; флаг own_task защищает от зацикливания, если корень снова не дадут.
+        if (!isTaskRoot() && intent?.getBooleanExtra("own_task", false) != true) {
+            startActivity(Intent(this, MainActivity::class.java)
+                .putExtra("own_task", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+            return
+        }
         currentActivity = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         root = FrameLayout(this)
