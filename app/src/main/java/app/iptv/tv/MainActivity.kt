@@ -294,12 +294,12 @@ class MainActivity : Activity() {
     private val stallRun = Runnable {
         if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && !scheduleRetry()) toast(L.t("Поток не отвечает"))
     }
-    private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick) }
+    private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock() }
     // пока виден инфобар в архиве / при перемотке — полоса прогресса следует за позицией воспроизведения
     private val seekTick: Runnable = object : Runnable {
         override fun run() { if (hudBox.visibility == View.VISIBLE && arch != null) { updateHudProgress(); ui.postDelayed(this, 500) } }
     }
-    private val hideHud = Runnable { hudBox.visibility = View.GONE }
+    private val hideHud = Runnable { hudBox.visibility = View.GONE; updateClock() }
     /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
     private val okHold = Runnable { okHoldFired = true; expandOsd() }
     // Кружок буферизации: при переключении канала поток ещё ни разу не играл — ждём 3 с,
@@ -1766,7 +1766,7 @@ class MainActivity : Activity() {
     /** Показывает/скрывает часы: только если включены в настройках и нет открытых панелей/меню. */
     private fun updateClock() {
         if (::clockView.isInitialized) {
-            val show = clockOn && !panelOpen() && cur != null
+            val show = clockOn && !panelOpen() && !osdVisible() && cur != null
             clockView.visibility = if (show) View.VISIBLE else View.GONE
             if (show) {
                 val corner = clockCorners[clockPos.coerceIn(0, 3)]
@@ -1889,6 +1889,7 @@ class MainActivity : Activity() {
         frostFrame()
         hudBox.visibility = View.VISIBLE
         ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
+        updateClock()
         ui.removeCallbacks(seekTick)
         if (arch != null) ui.postDelayed(seekTick, 500)
     }
@@ -2852,7 +2853,7 @@ class MainActivity : Activity() {
     private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (повторное OK — описание передачи)") else L.t("список каналов")
 
     /** Инфобар канала виден (в архиве — панель перемотки). */
-    private fun osdVisible() = hudBox.visibility == View.VISIBLE || seekBox.visibility == View.VISIBLE
+    private fun osdVisible() = hudBox.visibility == View.VISIBLE || seekBox.visibility == View.VISIBLE || osdPanel.visibility == View.VISIBLE
 
     /** Инфобар канала с полосой прогресса передачи; в архиве — панель перемотки с позицией воспроизведения. */
     private fun showOsd() { if (arch != null) showSeek() else hud() }
@@ -2883,6 +2884,7 @@ class MainActivity : Activity() {
         lp.height = 0
         osdPanel.layoutParams = lp
         osdPanel.visibility = View.VISIBLE
+        updateClock()
         osdPanel.alpha = 0f
         osdPanel.animate().alpha(1f).setDuration(if (LiquidGlass.enabled) 220L else 0L).start()
         // с описанием — до самого верха экрана; без описания — только под содержимое, без пустоты
@@ -2903,6 +2905,7 @@ class MainActivity : Activity() {
         // панель убирается сразу из обработки нажатий — отпускание кнопки уже до неё не дойдёт
         animateOsd(osdPanel.height, 0, wrap = false, hideAtEnd = true)
         ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
+        updateClock()
     }
 
     /** Мгновенно убирает панель описания без анимации. */
@@ -2913,6 +2916,7 @@ class MainActivity : Activity() {
         osdPanel.animate().cancel()
         osdPanel.visibility = View.GONE
         osdPanel.alpha = 1f
+        updateClock()
         val lp = osdPanel.layoutParams as FrameLayout.LayoutParams
         lp.height = 0
         osdPanel.layoutParams = lp
