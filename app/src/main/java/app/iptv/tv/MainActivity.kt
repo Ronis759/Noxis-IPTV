@@ -853,18 +853,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Theme.deep)
             setPadding(dp(2), dp(16), dp(2), dp(16))
-            // Логотип в левом верхнем углу полосы: ширина — половина полосы (60dp → 30dp)
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.logo_noxis)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                isFocusable = false
-                isClickable = false
-                contentDescription = null
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(30), dp(12)).apply {
-                gravity = Gravity.START
-                bottomMargin = dp(10)
-            })
             addView(railUpd); addView(railSet); addView(railArc); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
