@@ -1,5 +1,8 @@
 package app.iptv.tv
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -24,6 +27,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
@@ -62,6 +66,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** Коды запросов выбора файла: 7 — плейлист или список серверов, 9 — восстановить настройки, 11 — server_IPTV.txt. */
 private const val RC_IMPORT = 9
@@ -815,7 +821,12 @@ class MainActivity : Activity() {
                     p.s > n -> {
                         // на будущую передачу — напоминание; на синтетическую сетку без программы не ставим
                         if (epg[c.eid].isNullOrEmpty()) toast(L.t("Для текущего канала нет программы передач"))
-                        else { toggleReminder(c, p); renderProgs(p) }
+                        else {
+                            val had = hasReminder(c, p)
+                            toggleReminder(c, p); renderProgs(p)
+                            // при установке — «дзинь» и будильник, улетающий в значок строки
+                            if (!had) { Chime.play(); progList.postDelayed({ flyAlarm(pos) }, 80) }
+                        }
                     }
                     p.s <= n && n < p.e -> { playChan(c); closePanels() }
                     else -> { if (cur !== c) cur = c; playArch(p); closePanels() }
@@ -2092,6 +2103,71 @@ class MainActivity : Activity() {
             if ((h <= 0 || rowH <= 0) && tries > 0) { centerProgRow(at, tries - 1); return@post }
             if (h > 0 && rowH > 0) progList.setSelectionFromTop(at, ((h - rowH) / 2).coerceAtLeast(0))
         }
+    }
+
+    /**
+     * Анимация установки напоминания: большой будильник вырастает в центре экрана, трясётся
+     * и уменьшается, улетая в значок ⏰ строки [pos].
+     */
+    private fun flyAlarm(pos: Int) {
+        val row = progList.getChildAt(pos - progList.firstVisiblePosition) ?: return
+        val mark = (row as? LinearLayout)?.getChildAt(3) as? TextView ?: return
+        if (mark.visibility != View.VISIBLE) return
+        val markLoc = IntArray(2).also { mark.getLocationOnScreen(it) }
+        val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
+        val tx = markLoc[0] - rootLoc[0] + mark.width / 2f
+        val ty = markLoc[1] - rootLoc[1] + mark.height / 2f
+        val cx = root.width / 2f
+        val cy = root.height / 2f
+        val side = dp(96)
+        val bell = TextView(this).apply {
+            text = "⏰"; textSize = 72f
+            gravity = Gravity.CENTER
+            isFocusable = false
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            alpha = 0f
+        }
+        root.addView(bell, FrameLayout.LayoutParams(side, side).apply {
+            leftMargin = (cx - side / 2f).toInt()
+            topMargin = (cy - side / 2f).toInt()
+        })
+        val a = ValueAnimator.ofFloat(0f, 1f)
+        a.duration = 1250
+        a.interpolator = LinearInterpolator()
+        a.addUpdateListener { anim ->
+            val t = anim.animatedValue as Float
+            when {
+                // 1) вырастает с лёгким замедлением
+                t < 0.3f -> {
+                    val k = t / 0.3f
+                    val s = 0.35f + 1.5f * (1f - (1f - k) * (1f - k))
+                    bell.scaleX = s; bell.scaleY = s
+                    bell.alpha = (k * 3f).coerceAtMost(1f)
+                }
+                // 2) трясётся на пике
+                t < 0.62f -> {
+                    val k = (t - 0.3f) / 0.32f
+                    val s = 1.85f - 0.08f * sin(k * PI).toFloat()
+                    bell.scaleX = s; bell.scaleY = s
+                    bell.rotation = (sin(k * PI * 5) * 13.0).toFloat()
+                }
+                // 3) уменьшается и влетает в значок строки
+                else -> {
+                    val k = (t - 0.62f) / 0.38f
+                    val e = k * k * (3f - 2f * k)
+                    val s = 1.77f + (0.45f - 1.77f) * e
+                    bell.scaleX = s; bell.scaleY = s
+                    bell.rotation = 0f
+                    bell.translationX = (tx - cx) * e
+                    bell.translationY = (ty - cy) * e
+                    bell.alpha = 1f - 0.35f * e
+                }
+            }
+        }
+        a.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) { root.removeView(bell) }
+        })
+        a.start()
     }
 
     /** Номер дня в местном времени (yyyyMMdd) — чтобы «сегодня» и «вчера» не зависели от перехода через полночь. */
