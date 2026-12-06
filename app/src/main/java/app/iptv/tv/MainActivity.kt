@@ -105,6 +105,21 @@ class MainActivity : Activity() {
     private lateinit var badgeACodec: TextView
     private lateinit var badgeBitrate: TextView
     private lateinit var badgeFps: TextView
+    private lateinit var clockView: TextView
+    private lateinit var btClock: Button
+    /** Часы: вкл/выкл и расположение (0 — верхний левый, 1 — верхний правый, 2 — нижний левый, 3 — нижний правый). */
+    private var clockOn = false
+    private var clockPos = 0
+    private val clockCorners = intArrayOf(
+        Gravity.TOP or Gravity.START, Gravity.TOP or Gravity.END,
+        Gravity.BOTTOM or Gravity.START, Gravity.BOTTOM or Gravity.END
+    )
+    private val tickClock = object : Runnable {
+        override fun run() {
+            if (::clockView.isInitialized) clockView.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            ui.postDelayed(this, 30_000L)
+        }
+    }
     private var lastHoldSeek = 0L
     private lateinit var toastTv: TextView
     private lateinit var chPanel: LinearLayout
@@ -1522,7 +1537,7 @@ class MainActivity : Activity() {
 
         // Tab 2: Оформление
         tab(L.t("Оформление")) {
-            addView(btLang); addView(btTheme); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
+            addView(btLang); addView(btTheme); addView(btClock); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
 
@@ -1725,8 +1740,27 @@ class MainActivity : Activity() {
                 ui.postDelayed(showBuf, if (readyMode == null) bufDelayFresh else bufDelayStall)
         }
     }
-    private fun closePanels() { showPanel(null) }
+    private fun closePanels() { showPanel(null); updateClock() }
     private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE
+
+    /** Показывает/скрывает часы: только если включены в настройках и нет открытых панелей/меню. */
+    private fun updateClock() {
+        if (::clockView.isInitialized) {
+            val show = clockOn && !panelOpen() && cur != null
+            clockView.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) {
+                val corner = clockCorners[clockPos.coerceIn(0, 3)]
+                (clockView.layoutParams as FrameLayout.LayoutParams).gravity = corner
+                val m = dp(20)
+                (clockView.layoutParams as FrameLayout.LayoutParams).setMargins(m, m, m, m)
+                clockView.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                ui.removeCallbacks(tickClock)
+                ui.post(tickClock)
+            } else {
+                ui.removeCallbacks(tickClock)
+            }
+        }
+    }
 
     private fun toast(t: String) {
         if (!isCurrent()) return   // сообщение от фонового потока уже заменённого экрана
