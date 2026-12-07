@@ -3446,21 +3446,31 @@ class MainActivity : Activity() {
                 }
                 val cell = cellOf(focus)
                 if (cell != null) {
+                    // Нашли ячейку сетки — событие наше. Даже если двигаться некуда, возвращаем
+                    // true: иначе стандартный ↑/↓ из showOverlayDialog перескочит на другую строку.
+                    handled = true
                     val (i, col) = cell
                     when (key) {
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (i > 0) { at(i - 1, col)?.requestFocus(); handled = true }
+                            if (i > 0) at(i - 1, col)?.requestFocus()
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (i < rowList.size) { at(i + 1, col)?.requestFocus(); handled = true }
+                            // Пустая строка ввода следующей ссылки — последняя. С её названий и
+                            // ссылок ↓ больше никуда не ведём, иначе фокус «перепрыгивает» мимо
+                            // неё. Только из столбца кнопок ↓ ведёт на «Закрыть».
+                            if (i + 1 < rowList.size) at(i + 1, col)?.requestFocus()
+                            else if (col == 2) closeHolder[0]?.requestFocus()
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (col < 2) { at(i, col + 1)?.requestFocus(); handled = true }
-                            else if (i + 1 < rowList.size) { at(i + 1, 0)?.requestFocus(); handled = true }
+                            when {
+                                col < 2 -> at(i, col + 1)?.requestFocus()
+                                i + 1 < rowList.size -> at(i + 1, 0)?.requestFocus()
+                                else -> closeHolder[0]?.requestFocus()
+                            }
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (col > 0) { at(i, col - 1)?.requestFocus(); handled = true }
-                            else if (i > 0) { at(i - 1, 2)?.requestFocus(); handled = true }
+                            if (col > 0) at(i, col - 1)?.requestFocus()
+                            else if (i > 0) at(i - 1, 2)?.requestFocus()
                         }
                     }
                 }
