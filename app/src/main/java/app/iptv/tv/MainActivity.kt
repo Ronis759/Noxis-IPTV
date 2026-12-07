@@ -4356,15 +4356,14 @@ class MainActivity : Activity() {
             if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_UP && chList.selectedItemPosition <= 0) {
                 if (findActive) etFind.requestFocus()
                 else if (zapWrap() && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && shown.isNotEmpty()) {
-                    val pos = shown.lastIndex
-                    setZap(); playChan(shown[pos]); chList.setSelection(pos)
+                    chList.setSelection(shown.lastIndex)
                 }
                 return true
             }
             // ↓ на последнем канале списка: замыкаем на первый
             if (chList.hasFocus() && k == KeyEvent.KEYCODE_DPAD_DOWN && shown.isNotEmpty() && chList.selectedItemPosition >= shown.lastIndex) {
                 if (zapWrap() && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
-                    setZap(); playChan(shown[0]); chList.setSelection(0)
+                    chList.setSelection(0)
                 }
                 return true
             }
