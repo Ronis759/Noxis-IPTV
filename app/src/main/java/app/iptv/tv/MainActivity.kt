@@ -3398,7 +3398,7 @@ class MainActivity : Activity() {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(8), dp(6), dp(8), dp(6))
-                addView(name, LinearLayout.LayoutParams(0, -2, 0.55f))
+                addView(name, LinearLayout.LayoutParams(0, -2, 0.25f))   // уже примерно на 12 букв
                 addView(ed, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
                 addView(btn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             }
@@ -3473,7 +3473,12 @@ class MainActivity : Activity() {
         // столбцами одной строки. С краёв сетки фокус не перескакивает на другую строку.
         urlsDialogNav = { key, ev ->
             var handled = false
-            if (ev.action == KeyEvent.ACTION_DOWN) {
+            if (ev.action == KeyEvent.ACTION_DOWN && urlKbOpen) {
+                // Клавиатура открыта: ←/→ двигают курсор в поле (отдаём событию дальше),
+                // ↑/↓ работают в самой клавиатуре (на ТВ она часто отдельное окно).
+                // Таблицу в это время не двигаем.
+                if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) handled = true
+            } else if (ev.action == KeyEvent.ACTION_DOWN) {
                 val focus = currentFocus
                 fun cellOf(v: View?): Pair<Int, Int>? {
                     if (v == null) return null
@@ -3502,9 +3507,10 @@ class MainActivity : Activity() {
                         if (key == KeyEvent.KEYCODE_DPAD_UP) at(rowList.size - 1, 2)?.requestFocus()
                     } else when (key) {
                         KeyEvent.KEYCODE_DPAD_UP -> if (i > 0) at(i - 1, col)?.requestFocus()
+                        // с последней строки ↓ из любого столбца ведёт на «Закрыть»
                         KeyEvent.KEYCODE_DPAD_DOWN ->
                             if (i + 1 < rowList.size) at(i + 1, col)?.requestFocus()
-                            else if (col == 2) closeHolder[0]?.requestFocus()
+                            else closeHolder[0]?.requestFocus()
                         KeyEvent.KEYCODE_DPAD_RIGHT -> if (col < 2) at(i, col + 1)?.requestFocus()
                         KeyEvent.KEYCODE_DPAD_LEFT -> if (col > 0) at(i, col - 1)?.requestFocus()
                     }
@@ -3605,11 +3611,17 @@ class MainActivity : Activity() {
         // Признак открытой клавиатуры ставим при нажатии ОК и снимаем при уходе фокуса или стрелке.
         urlsDialogHideKeyboard = {
             val focused = currentFocus as? EditText
-            if (urlKbOpen && focused != null && rowList.any { it.name === focused || it.ed === focused }) {
-                hideKeyboardFor(focused)
+            val inRow = focused != null && rowList.any { it.name === focused || it.ed === focused }
+            if (inRow && urlKbOpen) {
+                // клавиатура открыта — прячем её, окно оставляем открытым
+                hideKeyboardFor(focused!!)
                 urlKbOpen = false
                 true
-            } else false
+            } else {
+                // клавиатуры нет — «Назад» закрывает окно
+                urlKbOpen = false
+                false
+            }
         }
         appDlgNavRebuild?.invoke()
     }
