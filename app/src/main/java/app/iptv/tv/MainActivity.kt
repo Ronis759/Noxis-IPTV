@@ -1167,8 +1167,9 @@ class MainActivity : Activity() {
         names.forEachIndexed { index, name ->
             categoryRail += railBtn(R.drawable.ic_rail_category, name, Theme.Rail.CATEGORY) { selectGroup(name) }
         }
-        rail.removeViews(5, (rail.childCount - 6).coerceAtLeast(0))
-        categoryRail.forEachIndexed { i, button -> rail.addView(button, 5 + i) }
+        // индекс 5 — значок поиска (не трогаем), категории идут сразу после него, перед «Группами»
+        rail.removeViews(6, (rail.childCount - 7).coerceAtLeast(0))
+        categoryRail.forEachIndexed { i, button -> rail.addView(button, 6 + i) }
         refreshRail()
     }
 
