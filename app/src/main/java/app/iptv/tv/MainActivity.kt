@@ -148,6 +148,22 @@ class MainActivity : Activity() {
     @Volatile private var codePollCode: String? = null
     private var codePollStart = 0L
     private var codeStatus: TextView? = null
+    private var codeTimer: TextView? = null
+    /** Обратный отсчёт срока действия кода (раз в секунду). */
+    private val codeTick = object : Runnable {
+        override fun run() {
+            val t = codeTimer ?: return
+            val code = codePollCode ?: return
+            val left = TransferCode.TTL_MS - (System.currentTimeMillis() - codePollStart)
+            if (left <= 0) {
+                t.text = L.t("Код истёк")
+                return
+            }
+            val sec = (left / 1000).toInt()
+            t.text = L.f("Код действует: {0}:{1}", sec / 60, String.format(Locale.getDefault(), "%02d", sec % 60))
+            ui.postDelayed(this, 1000)
+        }
+    }
     private val codePoll = object : Runnable {
         override fun run() = pollCode()
     }
@@ -3183,7 +3199,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(16), dp(24), dp(16))
             background = Glass.bg(Theme.deep, radiusDp = 14f)
-            addView(TextView(this@MainActivity).apply {
+            if (title.isNotEmpty()) addView(TextView(this@MainActivity).apply {
                 text = title; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
             addView(content, LinearLayout.LayoutParams(-1, if (contentH > 0) dp(contentH) else -2))
@@ -3338,7 +3354,7 @@ class MainActivity : Activity() {
 
     /* ---------- передача плейлистов с телефона по коду ---------- */
 
-    /** «Добавить по коду»: показываем код и QR, ждём, пока телефон пришлёт плейлист. */
+    /** «Добавить по коду»: нарядное окно с логотипом, кодом, QR и обратным отсчётом. */
     private fun showCodeDialog() {
         if (selectedList().size >= MAX_SOURCES) {
             toast(L.t("Можно добавить не больше 10 источников"))
@@ -3348,55 +3364,117 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(4), dp(2), dp(4), dp(4))
         }
-        box.addView(TextView(this).apply {
-            text = code
-            textSize = 40f
-            setTextColor(Theme.accent)
+        // Шапка: логотип и название программы
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            letterSpacing = 0.18f
-            setPadding(0, dp(4), 0, dp(10))
-        })
-        // Белая подложка QR: на тёмной теме сканер не увидит чёрные модули
-        Qr.bitmap(TransferCode.pageUrl(code), dp(180))?.let { bmp ->
-            box.addView(ImageView(this).apply {
-                setImageBitmap(bmp)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }, LinearLayout.LayoutParams(dp(190), dp(190)))
-        }
+            addView(logoView(56, 26))
+            addView(TextView(this@MainActivity).apply {
+                text = "NOXIS IPTV"
+                textSize = 20f
+                setTextColor(Theme.accent)
+                setPadding(dp(8), 0, 0, 0)
+            })
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         box.addView(TextView(this).apply {
-            text = L.f("Откройте на телефоне: {0}", TransferCode.PAGE)
-            textSize = 14f
+            text = L.t("Плейлист по коду")
+            textSize = 18f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-        })
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // Код в акцентной «таблетке»
         box.addView(TextView(this).apply {
-            text = L.t("Введите код и отправьте ссылку на плейлист. Код действует 10 минут.")
-            textSize = 13f
+            text = code
+            textSize = 42f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Theme.accent)
+            gravity = Gravity.CENTER
+            letterSpacing = 0.2f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Glass.overWhite(Theme.card, 0x22))
+                setStroke(dp(1), Theme.accent)
+            }
+            setPadding(dp(16), dp(6), dp(16), dp(8))
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+
+        // QR на белой скруглённой карточке с акцентной рамкой (сканируется на тёмной теме)
+        val qrSize = when {
+            resources.displayMetrics.widthPixels >= dp(1600) -> 210
+            resources.displayMetrics.widthPixels >= dp(1000) -> 190
+            else -> 160
+        }
+        Qr.bitmap(TransferCode.pageUrl(code), dp(qrSize))?.let { bmp ->
+            box.addView(FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.WHITE)
+                    setStroke(dp(2), Theme.accent)
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                addView(ImageView(this@MainActivity).apply {
+                    setImageBitmap(bmp)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                })
+            }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+        }
+        box.addView(TextView(this).apply {
+            text = L.t("Откройте на телефоне или компьютере")
+            textSize = 15f
+            setTextColor(Theme.sub)
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+        box.addView(TextView(this).apply {
+            text = TransferCode.PAGE
+            textSize = 16f
+            setTextColor(Theme.accent)
+            gravity = Gravity.CENTER
+            setTextIsSelectable(true)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        box.addView(TextView(this).apply {
+            text = L.t("Введите код и отправьте ссылку на плейлист.")
+            textSize = 14f
             setTextColor(Theme.gray)
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(8))
-        })
+        }, LinearLayout.LayoutParams(-1, -2))
+
+        val timer = TextView(this).apply {
+            text = L.f("Код действует: {0}:{1}", 10, "00")
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Theme.accent)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        codeTimer = timer
+        box.addView(timer)
         val status = TextView(this).apply {
             text = L.t("Создаю код…")
             textSize = 14f
-            setTextColor(Theme.accent)
+            setTextColor(Theme.sub)
             gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(2))
         }
         box.addView(status)
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        showOverlayDialog(L.t("Плейлист по коду"), scroll, 380, false,
+        showOverlayDialog("", scroll, 0, false,
             L.t("Отмена") to { closeAppDlg() })
         codeStatus = status
         codePollCode = code
         codePollStart = System.currentTimeMillis()
+        ui.postDelayed(codeTick, 0)
         Thread {
             try {
                 TransferCode.create(code)
                 ui.post {
                     if (codePollCode == code) {
-                        codeStatus?.text = L.t("Жду отправки с телефона…")
+                        codeStatus?.text = L.t("Жду отправки кода…")
                         ui.postDelayed(codePoll, 0)
                     } else {
                         // окно уже закрыли — временная ветка больше не нужна
@@ -3449,7 +3527,7 @@ class MainActivity : Activity() {
                         codeStatus?.text = L.t("Код не найден. Закройте окно и попробуйте снова.")
                         stopCodePoll()
                     }
-                    else -> codeStatus?.text = L.t("Жду отправки с телефона…")
+                    else -> codeStatus?.text = L.t("Жду отправки кода…")
                 }
                 // следующий шаг — только после ответа, чтобы запросы не наслаивались на медленной сети
                 if (codePollCode == code) ui.postDelayed(codePoll, 2000)
@@ -3481,10 +3559,12 @@ class MainActivity : Activity() {
         loadAll(false)
     }
 
-    /** Останавливает опрос. Временную ветку удаляет вызывающий код. */
+    /** Останавливает опрос и отсчёт. Временную ветку удаляет вызывающий код. */
     private fun stopCodePoll() {
         codePollCode = null
         ui.removeCallbacks(codePoll)
+        ui.removeCallbacks(codeTick)
+        codeTimer = null
     }
 
     private fun savePlaylist(name: String, pl: String, epg: String) {
