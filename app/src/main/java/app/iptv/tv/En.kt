@@ -380,6 +380,8 @@ object En {
         "Нет предыдущего просмотренного канала" to "No previously watched channel",
         // настройки программы передач
         "Программа передач" to "TV guide",
+        "Телепрограмма" to "TV guide",
+        " · обновлено {0}" to " · updated {0}",
         "Программа передач (необязательно)" to "TV guide (optional)",
         "Программа передач (если нет в плейлисте)" to "TV guide (if not in the playlist)",
         "Ссылка XMLTV" to "XMLTV link",

@@ -105,6 +105,7 @@ class MainActivity : Activity() {
     private lateinit var badgeACodec: TextView
     private lateinit var badgeBitrate: TextView
     private lateinit var badgeFps: TextView
+    private lateinit var badgeEpg: TextView   // значок статуса телепрограммы в OSD-плашке
     private lateinit var clockView: TextView
     private lateinit var btClock: Button
     /** Часы: вкл/выкл и расположение (0 — верхний левый, 1 — верхний правый, 2 — нижний левый, 3 — нижний правый). */
@@ -182,7 +183,6 @@ class MainActivity : Activity() {
     private var sources: List<Source> = emptyList()
     private var multiSrc = false
     private val srcOpen = HashSet<String>()
-    private lateinit var btEpgSection: Button
     private lateinit var btEpg: Button
     // --- Новое меню настроек: левые табы (ELARA-style) ---
     private lateinit var setupTabs: LinearLayout
@@ -251,7 +251,41 @@ class MainActivity : Activity() {
     private var fontPct = 100
     private lateinit var btFont: Button
     private var epgStatus = "не загружена"
-        set(v) { field = v; Session.epgStatus = v; refreshTitle() }
+        set(v) { field = v; Session.epgStatus = v; refreshTitle(); updateEpgBadge() }
+    /** Время последней удачной загрузки программы (секунды), 0 — ещё не было. */
+    private var epgUpdatedAt = 0L
+    /** Состояние программы: 0 — нет, 1 — ошибка/адрес, 2 — устарела/загрузка, 3 — свежая. */
+    private fun epgState(): Int {
+        if (epgStatus.startsWith(L.t("ошибка:")) || epgStatus == L.t("адрес не указан")) return 1
+        if (epgStatus == L.t("загрузка…")) return 2
+        if (epg.isEmpty()) return 0
+        val t = epgUpdatedAt * 1000L
+        return if (t > 0 && System.currentTimeMillis() - t < Repository.EPG_MAX_AGE_MS) 3 else 2
+    }
+    private fun updateEpgBadge() {
+        if (!::badgeEpg.isInitialized) return
+        val (text, color) = when (epgState()) {
+            3 -> "EPG \u2713" to 0xFF8BC34A.toInt()
+            2 -> "EPG \u25CF" to 0xFFFFD24A.toInt()
+            1 -> "EPG \u2715" to 0xFFFF6B6B.toInt()
+            else -> "EPG \u2013" to 0xFF9AA5B1.toInt()
+        }
+        badgeEpg.text = text
+        badgeEpg.setTextColor(color)
+        val fill = (0x2A shl 24) or (color and 0xFFFFFF)
+        val hot = (0x45 shl 24) or (color and 0xFFFFFF)
+        badgeEpg.background = Glass.bg(fill, hot, 7f)
+        badgeEpg.visibility = View.VISIBLE
+        hudBadges.visibility = View.VISIBLE
+    }
+    private fun refreshEpgStat() {
+        if (!::tvStat.isInitialized) return
+        val whenText = if (epgUpdatedAt > 0) {
+            val d = java.text.SimpleDateFormat("d MMMM HH:mm", Locale.getDefault()).format(java.util.Date(epgUpdatedAt * 1000L))
+            L.f(" · обновлено {0}", d)
+        } else ""
+        tvStat.text = L.f("Программа передач: {0}{1}", L.t(epgStatus), whenText)
+    }
     @Volatile private var loadGen = 0      // номер текущей загрузки плейлиста: устаревшие потоки ничего не публикуют
     private var started = false            // между onStart и onStop
     private var askedStorage = false      // разрешение на запись в «Загрузки» (Android 6–9) уже запрашивали
@@ -600,10 +634,11 @@ class MainActivity : Activity() {
         badgeACodec = badge(0xFF6CB6FF.toInt())     // звук — голубой
         badgeBitrate = badge(0xFFFFA94D.toInt())    // битрейт — оранжевый
         badgeFps = badge(0xFFFF7AA2.toInt())        // fps — розовый
+        badgeEpg = badge(0xFF8BC34A.toInt())
         hudBadges = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps)) {
+            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps, badgeEpg)) {
                 addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
                 b.visibility = View.GONE
             }
@@ -980,7 +1015,6 @@ class MainActivity : Activity() {
         }
         findBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
             setPadding(0, 0, 0, dp(10))
             addView(etFind, LinearLayout.LayoutParams(-1, -2))
         }
@@ -1311,28 +1345,11 @@ class MainActivity : Activity() {
         // «Программа передач (если нет в плейлисте)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
         val epgBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
             addView(label(L.t("Ссылка XMLTV"))); addView(etEpg)
             addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
             addView(btEpg)
             addView(tvStat)
         }
-        btEpgSection = small(tvButton("")).apply {
-            text = "▸  " + L.t("Программа передач (если нет в плейлисте)")
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setOnClickListener {
-                val open = epgBox.visibility != View.VISIBLE
-                val hadFocus = epgBox.hasFocus()
-                epgBox.visibility = if (open) View.VISIBLE else View.GONE
-                if (open) etEpg.post { etEpg.requestFocus() } else if (hadFocus) requestFocus()
-                text = (if (open) "▾  " else "▸  ") + L.t("Программа передач (если нет в плейлисте)")
-            }
-            setOnKeyListener { _, k, e ->
-                if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
-                    epgBox.visibility == View.VISIBLE) { etEpg.requestFocus(); true } else false
-            }
-        }
-
         // ----- Воспроизведение -----
         btType = small(tvButton("")).apply {
             setOnClickListener {
@@ -1572,21 +1589,26 @@ class MainActivity : Activity() {
                 setBackgroundColor(Theme.cardStroke)
             })
             addView(btReload)
-            addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
+        }
+        // Tab 1: Телепрограмма (перенесено из Источников)
+        tab(L.t("Телепрограмма")) {
+            addView(label(L.t("Программа передач")))
+            addView(epgBox, LinearLayout.LayoutParams(-1, -2))
         }
 
-        // Tab 1: Воспроизведение
+
+        // Tab 2: Воспроизведение
         tab(L.t("Воспроизведение")) {
             addView(btType); addView(btOk); addView(btZap); addView(btWrap); addView(btSound)
         }
 
-        // Tab 2: Оформление
+        // Tab 3: Оформление
         tab(L.t("Оформление")) {
             addView(btLang); addView(btTheme); addView(btClock); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
 
-        // Tab 3: Каналы (было «Список каналов» + «Группы каналов»)
+        // Tab 4: Каналы (было «Список каналов» + «Группы каналов»)
         // groupsBox скрыт по умолчанию — раскрывается кнопкой
         val groupsSection = small(tvButton("")).apply {
             text = "▸  " + L.t("Группы каналов")
@@ -2324,7 +2346,7 @@ class MainActivity : Activity() {
     private fun openSetup() {
         val pl = (prefs.getString("pl", "") ?: "").ifEmpty { getString(R.string.default_playlist) }
         etPl.setText(pl)
-        etEpg.setText(prefs.getString("epg", "") ?: "")
+
         etTz.setText(Tz.format(tzMin()))
         tvSrv.text = srvLabel()
         btType.text = typeLabel()
@@ -2341,7 +2363,7 @@ class MainActivity : Activity() {
         btGlass.text = glassLabel()
         btTvos.text = tvosLabel()
         btClock.text = clockLabel()
-        tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
+        refreshEpgStat()
         // новое меню: табы, первый таб "Источники" открыт по умолчанию
         selectSetupTab(0)
         renderGroupsCard()
@@ -3525,7 +3547,6 @@ class MainActivity : Activity() {
         }
         askHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
             addView(TextView(this@MainActivity).apply {
                 text = L.t("Есть несохранённые ссылки. Сохранить?")
                 textSize = 15f; setTextColor(Theme.accent); gravity = Gravity.CENTER
@@ -3966,7 +3987,8 @@ class MainActivity : Activity() {
             startActivityForResult(i, 7)
         } catch (e: Exception) {
             toast(L.t("Нет выбора файлов. Положите плейлист в ") + getExternalFilesDir(null)?.absolutePath)
-        }    }
+        }
+    }
 
     /* ---------- резервная копия настроек ---------- */
     private fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
@@ -4492,10 +4514,13 @@ class MainActivity : Activity() {
                     if (gen != loadGen) return@runOnUiThread
                     epg = map
                     Session.epg = map
+                    epgUpdatedAt = System.currentTimeMillis() / 1000
+                    prefs.edit().putLong("epgtime", epgUpdatedAt).apply()
+                    if (::etEpg.isInitialized && etEpg.text.toString().trim().isEmpty() && plEpg.isNotEmpty()) etEpg.setText(plEpg)
                     epgStatus = L.f("передач {0}, каналов с программой {1} из {2}", total, matched, chs.size)
                     if (!silent) toast(L.f("Программа: {0}", L.t(epgStatus)))
                     if (chPanel.visibility == View.VISIBLE && !moving) { val sp = chList.selectedItemPosition; renderChans(); chList.setSelection(sp.coerceAtLeast(0)) }
-                    if (setup.visibility == View.VISIBLE) tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
+                    refreshEpgStat()
                     hud()
                 }
             }
@@ -4507,7 +4532,7 @@ class MainActivity : Activity() {
                     if (silent && epg.isNotEmpty()) return@runOnUiThread
                     epgStatus = L.t("ошибка: ") + Iptv.safeMsg(e) + (if (e.message?.contains("403") == true) L.t(" — сервер отклонил запрос; проверьте ссылку в браузере или задайте User-Agent в настройках") else "")
                     if (!silent) toast(L.f("Программа передач: {0}", L.t(epgStatus)))
-                    if (setup.visibility == View.VISIBLE) tvStat.text = L.f("Программа передач: {0}", L.t(epgStatus))
+                    refreshEpgStat()
                 }
             }
         }, haveData)
