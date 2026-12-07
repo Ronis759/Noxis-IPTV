@@ -3270,35 +3270,6 @@ class MainActivity : Activity() {
         entry?.post { if (appDlg === overlay) entry.requestFocus() }
     }
 
-    /**
-     * Окно выбора одного варианта из списка (ELARA-style): навигация ▲▼, OK — выбрать.
-     * Применяется вместо циклической смены значения по нажатию на пункт настроек.
-     */
-    private fun showChoiceOverlay(title: String, items: List<String>, checked: Int, onPick: (Int) -> Unit) {
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
-        val views = ArrayList<Button>()
-        items.forEachIndexed { i, text ->
-            val b = tvButton("   " + text).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                if (i == checked.coerceIn(0, items.size - 1)) {
-                    background = Glass.bg(Theme.accent, focusFill(), 8f)
-                    setTextColor(ColorStateList(
-                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                        intArrayOf(Theme.onAccent, Theme.onAccent)))
-                }
-                setOnClickListener { onPick(i); closeAppDlg() }
-            }
-            rows.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-            views.add(b)
-        }
-        showOverlayDialog(title, scroll, 0, true, L.t("Отмена") to { closeAppDlg() })
-        // фокус сразу на текущем значении, и выбранная строка видна
-        views.getOrNull(checked.coerceIn(0, views.size - 1))?.post {
-            if (appDlg != null) views[checked.coerceIn(0, views.size - 1)].requestFocus()
-        }
-    }
-
     /** Закрыть собственное окно источников. Незавершённый код передачи тоже убираем. */
     private fun closeAppDlg() {
         val o = appDlg
