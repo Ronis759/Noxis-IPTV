@@ -215,6 +215,7 @@ class MainActivity : Activity() {
     private lateinit var railUpd: TextView
     private lateinit var railSet: TextView
     private lateinit var railArc: TextView
+    private lateinit var railHist: TextView
     private lateinit var railFav: TextView
     private lateinit var railFind: TextView
     private lateinit var railGrp: TextView
@@ -980,6 +981,11 @@ class MainActivity : Activity() {
         railUpd = railBtn("⇧", L.t("Обновление")) { updates.promptInstall() }
         railSet = railBtn("⚙", L.t("Настройки")) { openSetup() }
         railArc = railBtn("↺", L.t("Архив")) { if (cur != null) openArch() else toast(L.t("Сначала выберите канал")) }
+        railHist = railBtn("◷", L.t("История просмотра")) { selectGroup(G_HIST) }
+        railHist.setOnLongClickListener {
+            showHistoryClear()
+            true
+        }
         railFav = railBtn("★", L.t("Избранное")) { selectGroup(G_FAV) }
         railFind = railBtn("⌕", L.t("Поиск каналов")) { openFind() }
         railGrp = railBtn("☰", L.t("Группы каналов")) { toggleGroupsOpen() }
@@ -988,7 +994,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Theme.deep)
             setPadding(dp(2), dp(16), dp(2), dp(16))
-            addView(railUpd); addView(railSet); addView(railArc); addView(railFav); addView(railFind)
+            addView(railUpd); addView(railSet); addView(railArc); addView(railHist); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
         }
@@ -1063,7 +1069,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun railFocused() = (listOf(railUpd, railSet, railArc, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
+    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
 
     private fun setRailHint(t: String?) { railHintText = t; refreshTitle() }
 
@@ -1140,6 +1146,7 @@ class MainActivity : Activity() {
         styleRail(railUpd, false, true)
         styleRail(railSet, false)
         styleRail(railArc, false)
+        styleRail(railHist, grp == G_HIST)
         styleRail(railFav, grp == G_FAV)
         styleRail(railFind, findActive)
         categoryRail.forEachIndexed { i, v -> styleRail(v, categories.names().getOrNull(i) == grp) }
@@ -1230,7 +1237,7 @@ class MainActivity : Activity() {
                 G_HIST -> L.t("История пуста")
                 else -> L.t("В группе нет каналов")
             })
-            (if (g == G_FAV) railFav else railGrp).requestFocus()
+            (if (g == G_FAV) railFav else if (g == G_HIST) railHist else railGrp).requestFocus()
         } else {
             // при открытии группы выделение — на первом канале списка
             chList.setSelection(0)
@@ -1238,6 +1245,23 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Долгое нажатие на значок истории: спросить и очистить список просмотренных каналов. */
+    private fun showHistoryClear() {
+        if (history.isEmpty()) { toast(L.t("История пуста")); return }
+        showOverlayDialog(L.t("История просмотра"), TextView(this).apply {
+            text = L.t("Очистить историю просмотра?")
+            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+        }, 0, true,
+            L.t("Очистить") to {
+                history.clear()
+                prefs.edit().putString("hist", "").apply()
+                if (grp == G_HIST) { renderChans(); chTitle.text = L.t("История пуста") }
+                toast(L.t("История очищена"))
+                closeAppDlg()
+            },
+            L.t("Отмена") to { closeAppDlg() })
+    }
     /** Показ или скрытие группы изменилось: обновляем список групп, каналы и значки. */
     private fun onGroupsChanged() {
         zapGrp?.let { if (isHiddenKey(it)) zapGrp = null }
@@ -5027,7 +5051,7 @@ class MainActivity : Activity() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)  // Очистить ВСЕ callbacks Handler'а для предотвращения утечек
         Iptv.onUa = null
-        player.release()
+        if (::player.isInitialized) player.release()
     }
 
 }
