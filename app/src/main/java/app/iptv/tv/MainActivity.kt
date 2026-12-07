@@ -172,6 +172,10 @@ class MainActivity : Activity() {
     private var urlsDialogCancelAsk: (() -> Boolean)? = null
     /** Окно ссылок: своя навигация ↓/←/→ по полям и кнопкам строк. null — обычная навигация. */
     private var urlsDialogNav: ((Int, KeyEvent) -> Boolean)? = null
+    /** Окно ссылок: «Назад» при открытой клавиатуре только прячет её, а не закрывает окно. */
+    private var urlsDialogHideKeyboard: (() -> Boolean)? = null
+    /** Открыта ли экранная клавиатура в окне ссылок (нужно для обработки «Назад»). */
+    private var urlKbOpen = false
     private var pendingLocalPlaylistName = ""
     private var pendingLocalPlaylistKey = ""
     /** Подключённые источники (для списка групп) и раскрытые в нём источники. */
@@ -3295,7 +3299,8 @@ class MainActivity : Activity() {
         val code = codePollCode
         stopCodePoll()
         codeStatus = null
-        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null; urlsDialogNav = null }
+        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null; urlsDialogNav = null; urlsDialogHideKeyboard = null }
+        urlKbOpen = false
         if (code != null) Thread { TransferCode.remove(code) }.start()
     }
 
@@ -3331,11 +3336,36 @@ class MainActivity : Activity() {
             }
             scroll.requestLayout()
         }
+        // Имя открытого плейлиста подставляется в поле «Название», только если своё имя не задано.
+        fun defaultName(key: String): String = customName(key)
+            ?: if (key == OPEN_PLAYLIST_URL) L.t("Открытый") else ""
         fun paint(r: Row) {
             val edited = r.ed.text.toString().trim() != r.saved ||
                 r.name.text.toString().trim() != r.savedName
             // Пустая строка — это поле для ввода следующей ссылки: на ней всегда «Сохранить».
             r.btn.text = if (r.saved.isEmpty() || edited) L.t("Сохранить") else "✕"
+        }
+        // Пульт: ОК на поле открывает клавиатуру, ←/→ двигают курсор, ↑/↓ выходят из редактирования.
+        fun wireField(v: EditText) {
+            v.isFocusableInTouchMode = true
+            v.onFocusChangeListener = View.OnFocusChangeListener { view, has ->
+                if (!has) { hideKeyboardFor(view); urlKbOpen = false }
+            }
+            v.setOnClickListener { showKeyboard(it); urlKbOpen = true }
+            v.setOnKeyListener { view, code, ev ->
+                when {
+                    ev.action == KeyEvent.ACTION_DOWN &&
+                        (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+                         code == KeyEvent.KEYCODE_NUMPAD_ENTER) -> {
+                        showKeyboard(view); urlKbOpen = true; true
+                    }
+                    ev.action == KeyEvent.ACTION_DOWN &&
+                        (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) -> {
+                        hideKeyboardFor(view); urlKbOpen = false; false   // навигация по сетке обработает стрелку
+                    }
+                    else -> false
+                }
+            }
         }
 
         fun addRow(initial: String, initialName: String = "", focus: Boolean = false): Row {
@@ -3348,6 +3378,7 @@ class MainActivity : Activity() {
                 inputType = InputType.TYPE_CLASS_TEXT
                 minHeight = dp(44); minimumHeight = dp(44)  // пустое поле не схлопывается
             }
+            wireField(name)
             val ed = EditText(this).apply {
                 setText(initial)
                 hint = "http://…/playlist.m3u"
@@ -3356,6 +3387,7 @@ class MainActivity : Activity() {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                 minHeight = dp(44); minimumHeight = dp(44)
             }
+            wireField(ed)
             val btn = tvButton("✕").apply {
                 gravity = Gravity.CENTER
                 minWidth = dp(130); minimumWidth = dp(130)
@@ -3412,7 +3444,8 @@ class MainActivity : Activity() {
                             row.savedName = label
                             ed.setText(text)
                             name.setText(label)
-                            setCustomName(text, label)   // сразу сохраняем имя плейлиста
+                            // имя «Открытый» — подстановка окна, а не своё имя: "Текущий источник" не трогаем
+                            if (label.isNotEmpty() && label != L.t("Открытый")) setCustomName(text, label)
                             paint(row)
                             rebuildAndFocus(btn)   // кнопка стала ✕, фокус остаётся на ней
                             if (rowList.size < maxUrls) {
@@ -3431,7 +3464,7 @@ class MainActivity : Activity() {
 
         val closeHolder = arrayOf<Button?>(null)   //«Закрыть» создаётся ниже, ссылка нужна навигации
         val savedLinks = selectedList().filter { it !in localKeys }.take(maxUrls)
-        savedLinks.forEach { addRow(it, customName(it) ?: "") }
+        savedLinks.forEach { addRow(it, defaultName(it)) }
         // После последней сохранённой ссылки всегда одно пустое поле для ввода следующей.
         if (savedLinks.size < maxUrls) addRow("")
 
@@ -3531,7 +3564,8 @@ class MainActivity : Activity() {
                                 }
                                 it.saved = t
                                 it.savedName = it.name.text.toString().trim()
-                                setCustomName(t, it.savedName)
+                                if (it.savedName.isNotEmpty() && it.savedName != L.t("Открытый"))
+                                    setCustomName(t, it.savedName)
                             }
                         }
                         applyClose(false)
@@ -3566,6 +3600,16 @@ class MainActivity : Activity() {
             appDlgNavRebuild?.invoke()
             close.post { if (appDlg != null) close.requestFocus() }
             true
+        }
+        // «Назад» с открытой клавиатурой прячет её, но не закрывает окно.
+        // Признак открытой клавиатуры ставим при нажатии ОК и снимаем при уходе фокуса или стрелке.
+        urlsDialogHideKeyboard = {
+            val focused = currentFocus as? EditText
+            if (urlKbOpen && focused != null && rowList.any { it.name === focused || it.ed === focused }) {
+                hideKeyboardFor(focused)
+                urlKbOpen = false
+                true
+            } else false
         }
         appDlgNavRebuild?.invoke()
     }
@@ -4576,7 +4620,9 @@ class MainActivity : Activity() {
             when (k) {
                 KeyEvent.KEYCODE_BACK -> {
                     if (e.action == KeyEvent.ACTION_UP) {
-                        if (urlsDialogAsk?.invoke() == true && urlsDialogCancelAsk?.invoke() == true) {
+                        if (urlsDialogHideKeyboard?.invoke() == true) {
+                            // клавиатура убрана, окно остаётся открытым
+                        } else if (urlsDialogAsk?.invoke() == true && urlsDialogCancelAsk?.invoke() == true) {
                             // вопрос о несохранённых ссылках убран, окно остаётся открытым
                         } else closeAppDlg()
                     }
