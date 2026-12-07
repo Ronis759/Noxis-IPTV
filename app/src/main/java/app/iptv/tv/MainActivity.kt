@@ -3394,8 +3394,10 @@ class MainActivity : Activity() {
             return row
         }
 
-        val savedLinks = selectedList().filter { it !in localKeys }
-        if (savedLinks.isEmpty()) addRow("") else savedLinks.take(maxUrls).forEach { addRow(it) }
+        val savedLinks = selectedList().filter { it !in localKeys }.take(maxUrls)
+        savedLinks.forEach { addRow(it) }
+        // После последней сохранённой ссылки всегда одно пустое поле для ввода следующей.
+        if (savedLinks.size < maxUrls) addRow("")
 
         // Вопрос при закрытии с несохранённым текстом:不高 подменяем кнопки внизу окна.
         var askHost: LinearLayout? = null
