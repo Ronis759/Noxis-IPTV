@@ -3628,6 +3628,7 @@ class MainActivity : Activity() {
         }
         askHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            visibility = View.GONE   // вопрос показываем только при попытке закрыть с несохранённым текстом
             addView(TextView(this@MainActivity).apply {
                 text = L.t("Есть несохранённые ссылки. Сохранить?")
                 textSize = 15f; setTextColor(Theme.accent); gravity = Gravity.CENTER
