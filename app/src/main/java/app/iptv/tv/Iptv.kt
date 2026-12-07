@@ -427,14 +427,14 @@ object Iptv {
      * и только в окне, которое реально нужно архиву — это резко снижает расход памяти.
      * [parser] — разборщик XML (по умолчанию android.util.Xml; тесты передают kxml2, доступный в JVM).
      */
-    fun parseEpg(f: File, tz: Int, chans: List<Channel>?, parser: () -> XmlPullParser = { Xml.newPullParser() }): Epg {
+    fun parseEpg(f: File, tz: Int, chans: List<Channel>?, profile: EpgProfile? = null, parser: () -> XmlPullParser = { Xml.newPullParser() }): Epg {
         val raw = BufferedInputStream(FileInputStream(f), 65536)
         raw.mark(2)
         val b0 = raw.read()
         val b1 = raw.read()
         raw.reset()
         val inp: InputStream = if (b0 == 0x1f && b1 == 0x8b) GZIPInputStream(raw, 65536) else raw
-        return inp.use { parseEpgStream(it, tz, chans, parser) }
+        return inp.use { parseEpgStream(it, tz, chans, profile, parser) }
     }
 
     /** Текст элемента до закрывающего тега; при ошибке атрибутов — без них. */
@@ -444,7 +444,7 @@ object Iptv {
         try { (p.text ?: "").trim() } catch (x: Exception) { "" }
     }
 
-    private fun parseEpgStream(inp: InputStream, tz: Int, chans: List<Channel>?, parser: () -> XmlPullParser): Epg {
+    private fun parseEpgStream(inp: InputStream, tz: Int, chans: List<Channel>?, profile: EpgProfile?, parser: () -> XmlPullParser): Epg {
         val p = parser()
         p.setInput(inp, null)
         val map = HashMap<String, MutableList<Prog>>()
@@ -452,9 +452,11 @@ object Iptv {
         val ids = HashMap<String, String>()
         val titles = HashMap<String, String>()
         val nowS = System.currentTimeMillis() / 1000
-        val keepDays = (chans?.maxOfOrNull { if (it.days > 0) it.days else 7 } ?: 14).coerceIn(1, 14)
-        val lo = nowS - keepDays * 86400L
-        val hi = nowS + 3 * 86400L   // запас вперёд: программа не кончается, даже если сеть пропала на пару дней
+        val pr = profile ?: EpgProfile.NORMAL
+        val keepDays = (chans?.maxOfOrNull { if (it.days > 0) it.days else pr.daysBack } ?: (if (pr == EpgProfile.ECONOMY) 1 else 14)).coerceIn(1, 14)
+        val back = if (pr == EpgProfile.ECONOMY) pr.daysBack else keepDays
+        val lo = nowS - maxOf(back, pr.daysBack) * 86400L
+        val hi = nowS + pr.daysForward * 86400L
         var wanted: Set<String>? = null
         var chId = ""; var inCh = false; var pch = ""
         var s = 0L; var e = 0L; var title = ""; var description = ""; var inProg = false
@@ -494,7 +496,7 @@ object Iptv {
                         if (inProg && e > s && e > lo && s < hi && (w == null || pch in w)) {
                             val t = titles.getOrPut(title.take(MAX_TITLE)) { title.take(MAX_TITLE) }
                             // описание ограничиваем сразу, чтобы оно не попало ни в память, ни в кэш целиком
-                            map.getOrPut(pch) { ArrayList() }.add(Prog(s, e, t, description.take(MAX_DESC)))
+                            map.getOrPut(pch) { ArrayList() }.add(Prog(s, e, t, description.take(pr.maxDesc)))
                         }
                         inProg = false
                     }

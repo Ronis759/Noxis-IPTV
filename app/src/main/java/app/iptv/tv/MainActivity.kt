@@ -140,6 +140,9 @@ class MainActivity : Activity() {
     private lateinit var btSort: Button
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
     private lateinit var tvStat: TextView
+    private lateinit var btEpgProfile: Button
+    private lateinit var btEpgReset: Button
+
     private lateinit var tvSrv: TextView
     private lateinit var btOpenPlaylist: Button
     private lateinit var btFileSrc: Button
@@ -278,6 +281,11 @@ class MainActivity : Activity() {
         badgeEpg.visibility = View.VISIBLE
         hudBadges.visibility = View.VISIBLE
     }
+    private fun epgProfileLabel(): String = L.f("Режим загрузки: {0}", L.t(when (EpgProfile.current(prefs)) {
+        EpgProfile.ECONOMY -> "Экономный (для слабых боксов)"
+        EpgProfile.FULL -> "Полный (для мощных боксов)"
+        else -> "Обычный"
+    }))
     private fun refreshEpgStat() {
         if (!::tvStat.isInitialized) return
         val whenText = if (epgUpdatedAt > 0) {
@@ -1342,12 +1350,42 @@ class MainActivity : Activity() {
                 }
             }
         }
+        btEpgProfile = small(tvButton("")).apply {
+            setOnClickListener {
+                val ps = EpgProfile.values()
+                val names = listOf(
+                    L.t("Экономный (для слабых боксов)"),
+                    L.t("Обычный"),
+                    L.t("Полный (для мощных боксов)"))
+                showChoice(L.t("Загрузка программы передач"), names, ps.indexOf(EpgProfile.current(prefs))) { w ->
+                    EpgProfile.save(prefs, ps[w]); text = epgProfileLabel()
+                    toast(L.t("Профиль программы сохранён. Нажмите «Обновить программу передач»"))
+                }
+            }
+        }
+        btEpgReset = small(tvButton(L.t("Сбросить кэш программы"))).apply {
+            setOnClickListener {
+                try {
+                    java.io.File(filesDir, "epg.bin").delete()
+                    java.io.File(filesDir, "epg.bin.tmp").delete()
+                    java.io.File(filesDir, "epg.cache").delete()
+                    java.io.File(filesDir, "epg.cache.tmp").delete()
+                    prefs.edit().remove("epgsrc").remove("epgtime").apply()
+                    epgUpdatedAt = 0L; epg = emptyMap(); Session.epg = emptyMap()
+                    epgStatus = L.t("кэш сброшен — обновите программу")
+                    refreshEpgStat()
+                    toast(L.t("Кэш программы сброшен"))
+                } catch (e: Exception) { toast(L.t("Не удалось сбросить кэш")) }
+            }
+        }
         // «Программа передач (если нет в плейлисте)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
         val epgBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(label(L.t("Ссылка XMLTV"))); addView(etEpg)
             addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
+            addView(btEpgProfile)
             addView(btEpg)
+            addView(btEpgReset)
             addView(tvStat)
         }
         // ----- Воспроизведение -----
@@ -4500,6 +4538,7 @@ class MainActivity : Activity() {
      * [silent] — без уведомлений и без сообщений об ошибке, если программа уже есть на экране (автоматические обновления).
      */
     private fun loadEpgNow(chs: List<Channel>, plEpg: String, force: Boolean, tz: Int, gen: Int = loadGen, silent: Boolean = !force, haveData: Boolean = false) {
+        val profile = EpgProfile.current(prefs)
         repo.loadEpg(chs, plEpg, getString(R.string.default_epg), force, tz, object : EpgListener {
             override fun onNoUrl() {
                 runOnUiThread {
@@ -4535,7 +4574,7 @@ class MainActivity : Activity() {
                     refreshEpgStat()
                 }
             }
-        }, haveData)
+        }, haveData, profile)
     }
 
     /* ---------- напоминания о передачах ---------- */
@@ -4612,7 +4651,7 @@ class MainActivity : Activity() {
     /* ---------- тихое автообновление программы ---------- */
     private val epgBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private val epgTick: Runnable = object : Runnable {
-        override fun run() { refreshEpgQuietly(); ui.postDelayed(this, EPG_CHECK_MS) }
+        override fun run() { refreshEpgQuietly(); ui.postDelayed(this, EpgProfile.current(prefs).checkMs) }
     }
 
     /** Если файл программы устарел — скачивает и разбирает его в фоне; пользователь ничего не замечает. Если свежий — ничего не делает. */

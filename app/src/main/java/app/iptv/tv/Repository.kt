@@ -70,14 +70,14 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
      * [haveData] — программа уже показана (тихое обновление по таймеру): кэш повторно не читаем.
      * [plEpg] — адрес из заголовка плейлиста, [defaultEpg] — запасной. Вызывать из фонового потока.
      */
-    fun loadEpg(chs: List<Channel>, plEpg: String, defaultEpg: String, force: Boolean, tz: Int, l: EpgListener, haveData: Boolean = false) {
+    fun loadEpg(chs: List<Channel>, plEpg: String, defaultEpg: String, force: Boolean, tz: Int, l: EpgListener, haveData: Boolean = false, profile: EpgProfile = EpgProfile.NORMAL) {
         synchronized(epgLock) {   // два обновления одновременно не должны писать в одни и те же файлы
             try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (e: Exception) {}
             val eu = (prefs.getString("epg", "") ?: "").ifEmpty { plEpg }.ifEmpty { defaultEpg }
             if (eu.isEmpty()) { if (!haveData) l.onNoUrl(); return }
             val ef = File(ctx.filesDir, "epg.bin")
             val cf = File(ctx.filesDir, "epg.cache")
-            val key = "v4|" + eu + "|" + tz   // с v4 названия и описания в кэше хранятся отдельными таблицами
+            val key = "v5|" + eu + "|" + tz + "|" + profile.name   // с v4 названия и описания в кэше хранятся отдельными таблицами
             val ckeys = chs.map { it.id + "\u0002" + it.name }
             var downloaded = false
             fun download() { Iptv.download(eu, ef); prefs.edit().putString("epgsrc", eu).apply(); downloaded = true }
@@ -88,7 +88,7 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
                 return m
             }
             fun parseAndPublish(): Int {
-                val e = Iptv.parseEpg(ef, tz, chs)
+                val e = Iptv.parseEpg(ef, tz, chs, profile)
                 val eids = chs.map { Iptv.matchEid(e, it) }
                 val m = publish(eids, e.map)
                 try { EpgCache.save(cf, key, ef.lastModified(), ckeys, eids, e.map) } catch (x: Exception) { cf.delete() }
