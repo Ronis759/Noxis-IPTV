@@ -3452,7 +3452,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, dp(2))
         }
-        codeTimer = timer
         box.addView(timer)
         val status = TextView(this).apply {
             text = L.t("Создаю код…")
@@ -3465,9 +3464,13 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
         showOverlayDialog("", scroll, 0, false,
             L.t("Отмена") to { closeAppDlg() })
+        // showOverlayDialog внутри вызывает closeAppDlg() -> stopCodePoll(), поэтому ссылки на
+        // таймер и статус ставим после создания окна, иначе они сразу обнулятся.
         codeStatus = status
+        codeTimer = timer
         codePollCode = code
         codePollStart = System.currentTimeMillis()
+        ui.removeCallbacks(codeTick)
         ui.postDelayed(codeTick, 0)
         Thread {
             try {
