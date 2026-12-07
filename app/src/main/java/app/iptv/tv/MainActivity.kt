@@ -1336,7 +1336,7 @@ class MainActivity : Activity() {
         // ----- Воспроизведение -----
         btType = small(tvButton("")).apply {
             setOnClickListener {
-                showChoiceOverlay(L.t("Тип архива по умолчанию"), types.map { L.t(typeNames[it].orEmpty()) }, types.indexOf(ctype)) {
+                showChoice(L.t("Тип архива по умолчанию"), types.map { L.t(typeNames[it].orEmpty()) }, types.indexOf(ctype)) {
                     ctype = types[it]; prefs.edit().putString("ct", ctype).apply(); text = typeLabel()
                 }
             }
@@ -3279,10 +3279,9 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
         val views = ArrayList<Button>()
         items.forEachIndexed { i, text ->
-            val on = i == checked.coerceIn(0, items.size - 1)
-            val b = tvButton((if (on) "●  " else "○  ") + text).apply {
+            val b = tvButton("   " + text).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                if (on) {
+                if (i == checked.coerceIn(0, items.size - 1)) {
                     background = Glass.bg(Theme.accent, focusFill(), 8f)
                     setTextColor(ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
