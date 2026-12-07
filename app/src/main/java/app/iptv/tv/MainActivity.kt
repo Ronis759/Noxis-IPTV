@@ -261,6 +261,12 @@ class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
     private val types = listOf("flussonic", "shift", "append")
+    /** Подписи типов архива: человеческое имя + техническое значение в скобках. */
+    private val typeNames = mapOf(
+        "flussonic" to "Флусоник (flussonic)",
+        "shift" to "Таймшифт (shift)",
+        "append" to "Дописывание (append)"
+    )
     private val sorts = listOf("list", "az", "fav", "custom")
     private val sortNames = mapOf("list" to "как в плейлисте", "az" to "по алфавиту", "fav" to "избранные сверху", "custom" to "свой порядок")
     private var sortMode = "list"
@@ -1330,7 +1336,7 @@ class MainActivity : Activity() {
         // ----- Воспроизведение -----
         btType = small(tvButton("")).apply {
             setOnClickListener {
-                showChoiceOverlay(L.t("Тип архива по умолчанию"), types.map { L.t(it) }, types.indexOf(ctype)) {
+                showChoiceOverlay(L.t("Тип архива по умолчанию"), types.map { L.t(typeNames[it].orEmpty()) }, types.indexOf(ctype)) {
                     ctype = types[it]; prefs.edit().putString("ct", ctype).apply(); text = typeLabel()
                 }
             }
@@ -2251,7 +2257,7 @@ class MainActivity : Activity() {
         return cal.get(Calendar.YEAR) * 10000 + (cal.get(Calendar.MONTH) + 1) * 100 + cal.get(Calendar.DAY_OF_MONTH)
     }
 
-    private fun typeLabel() = L.f("Тип архива по умолчанию: {0}", ctype)
+    private fun typeLabel() = L.f("Тип архива по умолчанию: {0}", L.t(typeNames[ctype].orEmpty()))
 
     /** Название выбранных источников для экрана настроек. */
     private fun srvLabel(): String {
@@ -3273,9 +3279,10 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
         val views = ArrayList<Button>()
         items.forEachIndexed { i, text ->
-            val b = tvButton("   " + text).apply {
+            val on = i == checked.coerceIn(0, items.size - 1)
+            val b = tvButton((if (on) "●  " else "○  ") + text).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                if (i == checked.coerceIn(0, items.size - 1)) {
+                if (on) {
                     background = Glass.bg(Theme.accent, focusFill(), 8f)
                     setTextColor(ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
