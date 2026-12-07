@@ -14,7 +14,7 @@ class EpgRobustnessTest {
         val f = File.createTempFile("epg", ".xml")
         try {
             f.writeText(xml)
-            return Iptv.parseEpg(f, 0, null, { org.kxml2.io.KXmlParser() })
+            return Iptv.parseEpg(f, 0, null, parser = { org.kxml2.io.KXmlParser() })
         } finally { f.delete() }
     }
 
@@ -63,7 +63,7 @@ class EpgRobustnessTest {
         val f = File.createTempFile("epg", ".xml")
         try {
             f.writeText("<tv><channel id='a'><display-name>A</display-name></channel></tv>")
-            repeat(3) { Iptv.parseEpg(f, 0, null, { org.kxml2.io.KXmlParser() }) }
+            repeat(3) { Iptv.parseEpg(f, 0, null, parser = { org.kxml2.io.KXmlParser() }) }
         } finally { f.delete() }
     }
 

@@ -54,7 +54,7 @@ class EpgCacheTest {
         val f = File.createTempFile("epg", ".xml")
         try {
             f.writeText(xml)
-            return Iptv.parseEpg(f, 0, null, { org.kxml2.io.KXmlParser() })
+            return Iptv.parseEpg(f, 0, null, parser = { org.kxml2.io.KXmlParser() })
         } finally { f.delete() }
     }
 
