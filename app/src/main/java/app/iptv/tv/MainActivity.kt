@@ -1178,9 +1178,9 @@ class MainActivity : Activity() {
         val normal = if (active) Glass.overWhite(Theme.btn, 0x24) else Theme.btn
         v.background = Glass.bg(normal, focusFill(), 12f)
         // иконка почти на всю плашку, строго по центру (размер задан в vector drawable)
-        // слегка подсвечена цветом пункта; в фокусе — ярче
+        // по умолчанию — однотонная белая; цветной становится только в фокусе
         val color = v.tag as? Int ?: Color.WHITE
-        val iconColor = if (v.isFocused) Glass.overWhite(color, 0x40) else color
+        val iconColor = if (v.isFocused) color else if (active) Theme.accent else Color.WHITE
         v.drawable?.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN)
     }
 
