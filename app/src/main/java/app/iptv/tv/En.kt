@@ -377,10 +377,15 @@ object En {
         // настройки программы передач
         "Программа передач" to "TV guide",
         "Программа передач (необязательно)" to "TV guide (optional)",
+        "Программа передач (если нет в плейлисте)" to "TV guide (if not in the playlist)",
         "Ссылка XMLTV" to "XMLTV link",
         "Часовой пояс, часов от UTC" to "Time zone, hours from UTC",
         // источники: файл, ссылки, список серверов
         "Текущий источник" to "Current source",
+        "Добавить источник" to "Add source",
+        "Добавить по коду" to "Add by code",
+        "Добавить из файла (M3U)" to "Add from file (M3U)",
+        "Добавить по ссылке (до 10)" to "Add by link (up to 10)",
         "Выбрать из файла (M3U)" to "Choose an M3U file",
         "Ссылка на плейлист" to "Playlist link",
 

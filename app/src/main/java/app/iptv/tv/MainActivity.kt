@@ -1243,13 +1243,13 @@ class MainActivity : Activity() {
             textSize = 18f; setTextColor(Color.WHITE); setPadding(dp(2), 0, 0, dp(2))
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
-        btFileSrc = small(tvButton(L.t("Выбрать из файла (M3U)"))).apply {
+        btFileSrc = small(tvButton(L.t("Добавить из файла (M3U)"))).apply {
             setOnClickListener { pickLocalPlaylist() }
         }
-        btUrlSrc = small(tvButton(L.t("Ссылка на плейлист"))).apply {
+        btUrlSrc = small(tvButton(L.t("Добавить по ссылке (до 10)"))).apply {
             setOnClickListener { showUrlsDialog() }
         }
-        btCodeSrc = small(tvButton(L.t("Добавить плейлист по коду"))).apply {
+        btCodeSrc = small(tvButton(L.t("Добавить по коду"))).apply {
             setOnClickListener { showCodeDialog() }
         }
         // яркая кнопка: сразу подключает открытый плейлист публичных каналов
@@ -1264,18 +1264,7 @@ class MainActivity : Activity() {
         val btReload = small(tvButton(L.t("Обновить плейлист"))).apply {
             setOnClickListener { if (applySource(true) == 2) closePanels() }
         }
-        // «Применить» перезагружает только то, что изменилось: ссылка плейлиста — плейлист; программа или часовой пояс — только программу
-        val btApply = small(tvButton(L.t("Применить"))).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener {
-                when (applySource()) {
-                    2 -> closePanels()
-                    0 -> toast(L.t("Изменений нет"))
-                    else -> {}
-                }
-            }
-        }
-        tvStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(10), 0, 0) }
+        tvStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(4), 0, 0) }
         btEpg = small(tvButton(L.t("Обновить программу передач"))).apply {
             setOnClickListener {
                 if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")) } else {
@@ -1288,33 +1277,24 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // «Программа передач (необязательно)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
+        // «Программа передач (если нет в плейлисте)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
         val epgBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             addView(label(L.t("Ссылка XMLTV"))); addView(etEpg)
             addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
-            addView(small(tvButton(L.t("Применить"))).apply {
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    when (applySource()) {
-                        2 -> closePanels()
-                        0 -> toast(L.t("Изменений нет"))
-                        else -> {}
-                    }
-                }
-            })
             addView(btEpg)
+            addView(tvStat)
         }
         btEpgSection = small(tvButton("")).apply {
-            text = "▸  " + L.t("Программа передач (необязательно)")
+            text = "▸  " + L.t("Программа передач (если нет в плейлисте)")
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setOnClickListener {
                 val open = epgBox.visibility != View.VISIBLE
                 val hadFocus = epgBox.hasFocus()
                 epgBox.visibility = if (open) View.VISIBLE else View.GONE
                 if (open) etEpg.post { etEpg.requestFocus() } else if (hadFocus) requestFocus()
-                text = (if (open) "▾  " else "▸  ") + L.t("Программа передач (необязательно)")
+                text = (if (open) "▾  " else "▸  ") + L.t("Программа передач (если нет в плейлисте)")
             }
             setOnKeyListener { _, k, e ->
                 if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN &&
@@ -1551,11 +1531,17 @@ class MainActivity : Activity() {
         // Tab 0: Источники
         tab(L.t("Источники")) {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
+            addView(label(L.t("Добавить источник")))
             addView(btOpenPlaylist)
             addView(btCodeSrc); addView(btFileSrc); addView(btUrlSrc)
-            addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
+            addView(View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
+                    topMargin = dp(10); bottomMargin = dp(2)
+                }
+                setBackgroundColor(Theme.cardStroke)
+            })
             addView(btReload)
-            addView(btApply)
+            addView(btEpgSection); addView(epgBox, LinearLayout.LayoutParams(-1, -2))
         }
 
         // Tab 1: Воспроизведение
