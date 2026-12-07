@@ -1371,7 +1371,7 @@ class MainActivity : Activity() {
         btSort = small(tvButton("")).apply {
             setOnClickListener {
                 val labels = sorts.map { L.f("Порядок каналов: {0}", L.t(sortNames[it].orEmpty())) }
-                showChoiceOverlay(L.t("Порядок каналов"), labels, sorts.indexOf(sortMode)) { setSort(sorts[it]) }
+                showChoice(L.t("Порядок каналов"), labels, sorts.indexOf(sortMode)) { setSort(sorts[it]) }
             }
         }
         btStart = small(tvButton("")).apply {
@@ -1379,7 +1379,7 @@ class MainActivity : Activity() {
                 val modes = listOf("fav", "all", "last")
                 val labels = listOf(L.t("★ Избранное"), L.t("Все каналы"), L.t("последнюю группу"))
                 val st = prefs.getString("start", "fav")
-                showChoiceOverlay(L.t("При запуске открывать"), labels, modes.indexOf(st)) {
+                showChoice(L.t("При запуске открывать"), labels, modes.indexOf(st)) {
                     prefs.edit().putString("start", modes[it]).apply(); text = startLabel()
                 }
             }
@@ -1387,7 +1387,7 @@ class MainActivity : Activity() {
         btOpenMode = small(tvButton("")).apply {
             setOnClickListener {
                 val opts = listOf(L.t("каналы"), L.t("группы"))
-                showChoiceOverlay(L.t("При открытии списка"), opts, if (openMode() == "groups") 1 else 0) {
+                showChoice(L.t("При открытии списка"), opts, if (openMode() == "groups") 1 else 0) {
                     prefs.edit().putString("openmode", if (it == 1) "groups" else "chan").apply(); text = openModeLabel()
                 }
             }
@@ -1401,7 +1401,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val vals = (70..160 step 10).toList()
                 val labels = vals.map { L.f("Размер шрифта: {0}%", it) }
-                showChoiceOverlay(L.t("Размер шрифта списков"), labels, vals.indexOf(fontPct).coerceAtLeast(0)) { setFont(vals[it]) }
+                showChoice(L.t("Размер шрифта списков"), labels, vals.indexOf(fontPct).coerceAtLeast(0)) { setFont(vals[it]) }
             }
         }
         // затемнение подложки: окно выбора значения (30–100, шаг 5)
@@ -1409,7 +1409,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val vals = (DIM_MIN..100 step 5).toList()
                 val labels = vals.map { L.f("Затемнение: {0}%", it) }
-                showChoiceOverlay(L.t("Затемнение подложки списков"), labels, vals.indexOf(panelDim).coerceAtLeast(0)) { setDim(vals[it]) }
+                showChoice(L.t("Затемнение подложки списков"), labels, vals.indexOf(panelDim).coerceAtLeast(0)) { setDim(vals[it]) }
             }
         }
         // пример: яркий «кадр» и поверх него подложка с выбранной прозрачностью
@@ -1462,7 +1462,7 @@ class MainActivity : Activity() {
             val b = small(tvButton(keyLabel(kb))).apply {
                 setOnClickListener {
                     val cur = KeyAction.values().indexOf(keyAction(kb.code))
-                    showChoiceOverlay(L.t(kb.name), allActions, cur) { w ->
+                    showChoice(L.t(kb.name), allActions, cur) { w ->
                         setKeyAction(kb, KeyAction.values()[w]); text = keyLabel(kb)
                     }
                 }
@@ -1473,7 +1473,7 @@ class MainActivity : Activity() {
             val b = small(tvButton(longLabel(kb))).apply {
                 setOnClickListener {
                     val cur = KeyAction.values().indexOf(longAction(kb.code))
-                    showChoiceOverlay(L.t(kb.name), allActions, cur) { w ->
+                    showChoice(L.t(kb.name), allActions, cur) { w ->
                         setLongAction(kb, KeyAction.values()[w]); text = longLabel(kb)
                     }
                 }
