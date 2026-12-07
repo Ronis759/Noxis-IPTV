@@ -1345,7 +1345,7 @@ class MainActivity : Activity() {
         btOk = small(tvButton("")).apply {
             setOnClickListener {
                 val opts = listOf(L.t("список каналов"), L.t("инфобар канала (повторное OK — описание передачи)"))
-                showChoiceOverlay(L.t("OK при просмотре"), opts, if (okInfo()) 1 else 0) {
+                showChoice(L.t("OK при просмотре"), opts, if (okInfo()) 1 else 0) {
                     prefs.edit().putString("okact", if (it == 1) "info" else "list").apply(); text = okLabel()
                 }
             }
@@ -1353,7 +1353,7 @@ class MainActivity : Activity() {
         btZap = small(tvButton("")).apply {
             setOnClickListener {
                 val opts = listOf(L.t("по выбранному списку (группа, избранное)"), L.t("по всем каналам, по порядку номеров"))
-                showChoiceOverlay(L.t("Листать ↑/↓"), opts, if (zapByList()) 0 else 1) {
+                showChoice(L.t("Листать ↑/↓"), opts, if (zapByList()) 0 else 1) {
                     prefs.edit().putString("zapm", if (it == 0) "list" else "all").apply(); text = zapLabel()
                 }
             }
@@ -1362,7 +1362,7 @@ class MainActivity : Activity() {
         btWrap = small(tvButton(wrapLabel())).apply {
             setOnClickListener {
                 val opts = listOf(L.t("Нет"), L.t("Да"))
-                showChoiceOverlay(L.t("Прокрутка списка каналов"), opts, if (zapWrap()) 1 else 0) {
+                showChoice(L.t("Прокрутка списка каналов"), opts, if (zapWrap()) 1 else 0) {
                     prefs.edit().putBoolean("zapwrap", it == 1).apply(); text = wrapLabel()
                 }
             }
