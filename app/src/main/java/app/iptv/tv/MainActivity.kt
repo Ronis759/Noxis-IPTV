@@ -254,7 +254,7 @@ class MainActivity : Activity() {
     private var fontPct = 100
     private lateinit var btFont: Button
     private var epgStatus = "не загружена"
-        set(v) { field = v; Session.epgStatus = v; refreshTitle(); updateEpgBadge() }
+        set(v) { field = v; Session.epgStatus = v; refreshTitle(); updateEpgBadge(); refreshEpgStat() }
     /** Время последней удачной загрузки программы (секунды), 0 — ещё не было. */
     private var epgUpdatedAt = 0L
     /** Состояние программы: 0 — нет, 1 — ошибка/адрес, 2 — устарела/загрузка, 3 — свежая. */
@@ -288,7 +288,7 @@ class MainActivity : Activity() {
     }))
     private fun refreshEpgStat() {
         if (!::tvStat.isInitialized) return
-        val whenText = if (epgUpdatedAt > 0) {
+        val whenText = if (epgUpdatedAt > 0 && epgStatus != L.t("загрузка…")) {
             val d = java.text.SimpleDateFormat("d MMMM HH:mm", Locale.getDefault()).format(java.util.Date(epgUpdatedAt * 1000L))
             L.f(" · обновлено {0}", d)
         } else ""
@@ -1343,6 +1343,7 @@ class MainActivity : Activity() {
                 if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")) } else {
                     toast(L.t("Загрузка программы передач…"))
                     epgStatus = L.t("загрузка…")
+                    refreshEpgStat()
                     val tzv = Tz.parse(etTz.text.toString())
                     prefs.edit().putString("epg", etEpg.text.toString().trim()).putInt("tzm", tzv).apply()
                     val cs = chans; val g = loadGen
@@ -2572,6 +2573,7 @@ class MainActivity : Activity() {
         if (chans.isNotEmpty() && (newEpg != oldEpg || newTz != oldTz)) {
             toast(L.t("Загрузка программы передач…"))
             epgStatus = L.t("загрузка…")
+                    refreshEpgStat()
             val cs = chans; val g = loadGen
             Thread { loadEpgNow(cs, plEpgUrl, false, newTz, g, silent = false) }.start()
             return 1
@@ -4465,6 +4467,7 @@ class MainActivity : Activity() {
         if (epg.isEmpty()) {
             // программа к моменту смены темы ещё не успела загрузиться — берём её из кэша (быстро, без скачивания)
             epgStatus = L.t("загрузка…")
+                    refreshEpgStat()
             val cs = chans; val g = loadGen; val tz = tzMin(); val pe = plEpgUrl
             Thread { loadEpgNow(cs, pe, false, tz, g) }.start()
         }
