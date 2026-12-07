@@ -348,7 +348,6 @@ class MainActivity : Activity() {
     private var longState = 0         // 0 — ждём, 1 — долгое действие выполнено, 2 — долгое не сработало (при отпускании выполнится короткое)
     private var longAct = KeyAction.NONE
     private lateinit var btDim: Button
-    private lateinit var dimOverlay: View
     private var osdBig = false                       // плашка канала развёрнута в панель с описанием передачи
     private var osdProg: Prog? = null                // передача, показанная в развёрнутой панели (листается ◄ ►)
     private var osdNoArchHint = false                // подсказка «архива нет» уже показана в этой панели
@@ -1284,9 +1283,7 @@ class MainActivity : Activity() {
     private fun setDim(v: Int) {
         panelDim = v.coerceIn(DIM_MIN, 100)
         prefs.edit().putInt("dim", panelDim).apply()
-        val c = panelColor()
         for (p in listOf(chPanel, arPanel)) p.background = panelBg()
-        dimOverlay.setBackgroundColor(c)
         btDim.text = dimLabel()
     }
 
@@ -1510,18 +1507,6 @@ class MainActivity : Activity() {
                 showChoice(L.t("Затемнение подложки списков"), labels, vals.indexOf(panelDim).coerceAtLeast(0)) { setDim(vals[it]) }
             }
         }
-        // пример: яркий «кадр» и поверх него подложка с выбранной прозрачностью
-        dimOverlay = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), 0)
-            setBackgroundColor(panelColor())
-            addView(TextView(this@MainActivity).apply { text = L.t("Канал · передача"); textSize = 15f; setTextColor(Color.WHITE) })
-        }
-        val dimPreview = FrameLayout(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF2E86AB.toInt(), 0xFFF6C85F.toInt(), 0xFFE4572E.toInt()))
-            addView(dimOverlay, FrameLayout.LayoutParams(-1, -1).apply { leftMargin = dp(70) })
-        }
-
         // ----- Обновление (кнопка переносится в «О программе») -----
         btUpd = small(tvButton(L.t("Проверить обновления"))).apply { setOnClickListener { updates.check(true) } }
         tvUpdStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(8), 0, 0) }
@@ -1692,7 +1677,6 @@ class MainActivity : Activity() {
         // Tab 3: Оформление
         tab(L.t("Оформление"), R.drawable.ic_tab_appearance, Theme.SetupTab.APPEARANCE) {
             addView(btLang); addView(btTheme); addView(btClock); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
-            addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
 
         // Tab 4: Каналы (было «Список каналов» + «Группы каналов»)
@@ -2507,8 +2491,8 @@ class MainActivity : Activity() {
         else L.t("Стеклянный интерфейс: выкл (сплошные тёмные панели)")
 
     private fun tvosLabel() =
-        if (LiquidGlass.enabled) L.t("Анимации tvOS («жидкое стекло»): вкл")
-        else L.t("Анимации tvOS («жидкое стекло»): выкл")
+        if (LiquidGlass.enabled) L.t("Анимации iOS27 (Liquid Glass): вкл")
+        else L.t("Анимации iOS27 (Liquid Glass): выкл")
     private fun clockLabel() =
         if (clockOn) L.t("Часы: вкл") + " — " + clockPosLabel()
         else L.t("Часы: выкл")
@@ -2551,7 +2535,7 @@ class MainActivity : Activity() {
 
     /** Выбор анимаций tvOS: как у остальных пунктов — отдельное окно со списком. */
     private fun chooseTvos() {
-        showChoice(L.t("Анимации tvOS («жидкое стекло»)"), listOf(L.t("Вкл"), L.t("Выкл")), if (LiquidGlass.enabled) 0 else 1) { w ->
+        showChoice(L.t("Анимации iOS27 (Liquid Glass)"), listOf(L.t("Вкл"), L.t("Выкл")), if (LiquidGlass.enabled) 0 else 1) { w ->
             val on = (w == 0)
             if (on != LiquidGlass.enabled) {
                 persistSetup()
