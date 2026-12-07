@@ -3191,7 +3191,12 @@ class MainActivity : Activity() {
      * [focusContent] — фокус в начало содержимого, а не на первую кнопку; [buttons] — подписи и действия кнопок внизу.
      */
     private fun showOverlayDialog(title: String, content: View, contentHdp: Int = 0, focusContent: Boolean = false,
-                                  vararg buttons: Pair<String, () -> Unit>) {
+                                  vararg buttons: Pair<String, () -> Unit>) =
+        showOverlayDialog(title, content, contentHdp, focusContent, 520, *buttons)
+
+    /** Та же карточка, но с заданной шириной ([cardWdp] в dp) — например, для таблицы ссылок. */
+    private fun showOverlayDialog(title: String, content: View, contentHdp: Int, focusContent: Boolean,
+                                  cardWdp: Int, vararg buttons: Pair<String, () -> Unit>) {
         closeAppDlg()
         // Высота содержимого ограничена экраном: заголовок, отступы и кнопки внизу тоже занимают место.
         // Без ограничения на невысоких экранах нижние кнопки сплющиваются или уходят за край.
@@ -3242,7 +3247,7 @@ class MainActivity : Activity() {
         val overlay = FrameLayout(this).apply {
             Backdrop.capture(this@MainActivity)
             background = Backdrop.frostBg(resources, 0xDD000000.toInt()) ?: ColorDrawable(0xDD000000.toInt())
-            val w = Math.min(dp(520), resources.displayMetrics.widthPixels - dp(32))
+            val w = Math.min(dp(cardWdp), resources.displayMetrics.widthPixels - dp(32))
             addView(card, FrameLayout.LayoutParams(w, -2, Gravity.CENTER))
             setOnClickListener { }   // клик мимо карточки ничего не закрывает
         }
@@ -3314,6 +3319,18 @@ class MainActivity : Activity() {
         }
 
         val rowList = ArrayList<Row>()
+        val rowH = 56   // высота строки в dp: поле 44 + отступы 6+6
+        // Окно показывает до 4 строк (на невысоких экранах — меньше), дальше включается прокрутка.
+        val screenDp = resources.displayMetrics.heightPixels / resources.displayMetrics.density
+        val visibleRows = (((screenDp - 84 - 70) / rowH).toInt()).coerceIn(1, 4)
+        fun fitScroll() {
+            val h = (rows.childCount * rowH).coerceIn(rowH, visibleRows * rowH)
+            (scroll.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.height = dp(h)
+                scroll.layoutParams = it
+            }
+            scroll.requestLayout()
+        }
         fun paint(r: Row) {
             val edited = r.ed.text.toString().trim() != r.saved ||
                 r.name.text.toString().trim() != r.savedName
@@ -3341,22 +3358,17 @@ class MainActivity : Activity() {
             }
             val btn = tvButton("✕").apply {
                 gravity = Gravity.CENTER
-                minWidth = dp(110)
-                // высота кнопки = высота двух полей (название + ссылка) + зазор между ними
-                minHeight = dp(92); minimumHeight = dp(92)
-                setPadding(dp(8), dp(8), dp(8), dp(8))
+                minWidth = dp(130); minimumWidth = dp(130)
+                minHeight = dp(44); minimumHeight = dp(44)   // одна строка, как у полей
+                setPadding(dp(8), dp(4), dp(8), dp(4))
             }
-            // Слева — название и ссылка столбцом, справа — кнопка строки.
-            val fields = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(name, LinearLayout.LayoutParams(-1, -2))
-                addView(ed, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-            }
+            // Строка таблицы: название | ссылка | кнопка — всё в одну линию.
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(8), dp(6), dp(8), dp(6))
-                addView(fields, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(btn, LinearLayout.LayoutParams(-2, dp(92)).apply { leftMargin = dp(8) })
+                addView(name, LinearLayout.LayoutParams(0, -2, 0.55f))
+                addView(ed, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+                addView(btn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             }
             row = Row(box, name, ed, btn, initial, initialName)
             rowList.add(row)
@@ -3383,6 +3395,7 @@ class MainActivity : Activity() {
                     // уже сохранено и не менялось — кнопка ✕ удаляет ссылку
                     val at = rowList.indexOf(row)
                     rowList.remove(row); rows.removeView(box)
+                    fitScroll()
                     rebuildAndFocus(rowList.getOrNull(at.coerceAtMost(rowList.size - 1))?.ed
                         ?: appDlgItems.lastOrNull() ?: btn)
                 } else {
@@ -3404,6 +3417,7 @@ class MainActivity : Activity() {
                             rebuildAndFocus(btn)   // кнопка стала ✕, фокус остаётся на ней
                             if (rowList.size < maxUrls) {
                                 val next = addRow("")
+                                fitScroll()
                                 appDlgNavRebuild?.invoke()
                                 next.ed.post { if (appDlg != null) next.ed.requestFocus() }
                             }
@@ -3422,8 +3436,8 @@ class MainActivity : Activity() {
         if (savedLinks.size < maxUrls) addRow("")
 
         // Навигация по сетке: строки — плейлисты, столбцы — название (0), ссылка (1), кнопка (2).
-        // ↑/↓ двигаются в том же столбце, ←/→ — между столбцами внутри строки (с замыканием
-        // на край próximой строки), вниз с последней кнопки — на «Закрыть».
+        // ↑/↓ — в том же столбце (с последней кнопки ↓ ведёт на «Закрыть»), ←/→ — между
+        // столбцами одной строки. С краёв сетки фокус не перескакивает на другую строку.
         urlsDialogNav = { key, ev ->
             var handled = false
             if (ev.action == KeyEvent.ACTION_DOWN) {
@@ -3435,11 +3449,11 @@ class MainActivity : Activity() {
                         if (v === r.ed) return i to 1
                         if (v === r.btn) return i to 2
                     }
-                    if (v === closeHolder[0]) return rowList.size to 2   // «Закрыть» — как бы строка ниже кнопок
+                    if (v === closeHolder[0]) return rowList.size to 2
                     return null
                 }
                 fun at(i: Int, col: Int): View? = when {
-                    i >= rowList.size -> closeHolder[0]
+                    i < 0 || i >= rowList.size -> null
                     col == 0 -> rowList[i].name
                     col == 1 -> rowList[i].ed
                     else -> rowList[i].btn
@@ -3447,31 +3461,19 @@ class MainActivity : Activity() {
                 val cell = cellOf(focus)
                 if (cell != null) {
                     // Нашли ячейку сетки — событие наше. Даже если двигаться некуда, возвращаем
-                    // true: иначе стандартный ↑/↓ из showOverlayDialog перескочит на другую строку.
+                    // true: иначе стандартный ↑/↓ перескочит на другую строку.
                     handled = true
                     val (i, col) = cell
-                    when (key) {
-                        KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (i > 0) at(i - 1, col)?.requestFocus()
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            // Пустая строка ввода следующей ссылки — последняя. С её названий и
-                            // ссылок ↓ больше никуда не ведём, иначе фокус «перепрыгивает» мимо
-                            // неё. Только из столбца кнопок ↓ ведёт на «Закрыть».
+                    if (i >= rowList.size) {
+                        // «Закрыть»: ↑ — на кнопку последней строки, остальное остаётся здесь
+                        if (key == KeyEvent.KEYCODE_DPAD_UP) at(rowList.size - 1, 2)?.requestFocus()
+                    } else when (key) {
+                        KeyEvent.KEYCODE_DPAD_UP -> if (i > 0) at(i - 1, col)?.requestFocus()
+                        KeyEvent.KEYCODE_DPAD_DOWN ->
                             if (i + 1 < rowList.size) at(i + 1, col)?.requestFocus()
                             else if (col == 2) closeHolder[0]?.requestFocus()
-                        }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            when {
-                                col < 2 -> at(i, col + 1)?.requestFocus()
-                                i + 1 < rowList.size -> at(i + 1, 0)?.requestFocus()
-                                else -> closeHolder[0]?.requestFocus()
-                            }
-                        }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (col > 0) at(i, col - 1)?.requestFocus()
-                            else if (i > 0) at(i - 1, 2)?.requestFocus()
-                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (col < 2) at(i, col + 1)?.requestFocus()
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (col > 0) at(i, col - 1)?.requestFocus()
                     }
                 }
             }
@@ -3553,10 +3555,11 @@ class MainActivity : Activity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(scroll, LinearLayout.LayoutParams(-1, dp(visibleRows * rowH)))
             addView(bottom, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        showOverlayDialog(L.t("Ссылки на плейлисты (до 10 шт)"), content, 0, true)
+        fitScroll()
+        showOverlayDialog(L.t("Ссылки на плейлисты (до 10 шт)"), content, 0, true, 760)
         urlsDialogAsk = { askHost?.visibility == View.VISIBLE }
         urlsDialogCancelAsk = {
             askHost?.visibility = View.GONE
