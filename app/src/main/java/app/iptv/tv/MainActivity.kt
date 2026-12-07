@@ -1631,7 +1631,7 @@ class MainActivity : Activity() {
         setupTabButtons = mutableListOf()
         setupTabPanels = mutableListOf()
 
-        fun tab(title: String, buildPanel: LinearLayout.() -> Unit): Pair<Button, LinearLayout> {
+        fun tab(title: String, iconRes: Int, color: Int, buildPanel: LinearLayout.() -> Unit): Pair<Button, LinearLayout> {
             val idx = setupTabButtons.size
             val panel = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1639,16 +1639,22 @@ class MainActivity : Activity() {
                 visibility = if (idx == 0) View.VISIBLE else View.GONE
                 buildPanel()
             }
-            val btn = tvButton("  $title").apply {
+            val btn = tvButton(title).apply {
                 textSize = 16f; minHeight = dp(48); minimumHeight = dp(48)
-                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                compoundDrawablePadding = dp(12)
+                val icon = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, iconRes)?.mutate()
+                icon?.setBounds(0, 0, dp(24), dp(24))
+                setCompoundDrawables(icon, null, null, null)
+                tag = color   // цвет иконки читается в styleSetupTab()
                 setOnClickListener { selectSetupTab(idx) }
                 setOnKeyListener { _, k, e ->
                     if (e.action == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) {
                         panel.requestFocus(); true
                     } else false
                 }
+                onFocusChangeListener = View.OnFocusChangeListener { _, _ -> styleSetupTab(this, setupTabButtons.indexOf(this) == setupTabSelected) }
             }
             setupTabs.addView(btn, LinearLayout.LayoutParams(-1, -2))
             setupTabsContent.addView(panel, LinearLayout.LayoutParams(-1, -2))
@@ -1658,7 +1664,7 @@ class MainActivity : Activity() {
         }
 
         // Tab 0: Источники
-        tab(L.t("Источники")) {
+        tab(L.t("Источники"), R.drawable.ic_tab_sources, Theme.SetupTab.SOURCES) {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
             addView(label(L.t("Добавить источник")))
             addView(btOpenPlaylist)
@@ -1672,19 +1678,19 @@ class MainActivity : Activity() {
             addView(btReload)
         }
         // Tab 1: Телепрограмма (перенесено из Источников)
-        tab(L.t("Телепрограмма")) {
+        tab(L.t("Телепрограмма"), R.drawable.ic_tab_epg, Theme.SetupTab.EPG) {
             addView(label(L.t("Программа передач")))
             addView(epgBox, LinearLayout.LayoutParams(-1, -2))
         }
 
 
         // Tab 2: Воспроизведение
-        tab(L.t("Воспроизведение")) {
+        tab(L.t("Воспроизведение"), R.drawable.ic_tab_playback, Theme.SetupTab.PLAYBACK) {
             addView(btType); addView(btOk); addView(btZap); addView(btWrap); addView(btSound)
         }
 
         // Tab 3: Оформление
-        tab(L.t("Оформление")) {
+        tab(L.t("Оформление"), R.drawable.ic_tab_appearance, Theme.SetupTab.APPEARANCE) {
             addView(btLang); addView(btTheme); addView(btClock); addView(btFont); addView(btDim); addView(btGlass); addView(btTvos)
             addView(dimPreview, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
         }
@@ -1705,14 +1711,14 @@ class MainActivity : Activity() {
             }
         }
         groupsBox.visibility = View.GONE
-        tab(L.t("Каналы")) {
+        tab(L.t("Каналы"), R.drawable.ic_tab_channels, Theme.SetupTab.CHANNELS) {
             addView(btSort); addView(btStart); addView(btOpenMode)
             addView(groupsSection); addView(tvGroupsInfo); addView(btShowAllGroups)
             addView(groupsBox, LinearLayout.LayoutParams(-1, -2))
         }
 
         // Tab 5: Кнопки пульта
-        tab(L.t("Кнопки пульта")) {
+        tab(L.t("Кнопки пульта"), R.drawable.ic_tab_keys, Theme.SetupTab.KEYS) {
             addView(keyInfo)
             for (b in keyBtns) addView(b)
             addView(TextView(this@MainActivity).apply {
@@ -1724,13 +1730,13 @@ class MainActivity : Activity() {
         }
 
         // Tab 6: Резервная копия
-        tab(L.t("Резервная копия")) {
+        tab(L.t("Резервная копия"), R.drawable.ic_tab_backup, Theme.SetupTab.BACKUP) {
             addView(btCloudSave); addView(btCloudRestore); addView(tvCloudInfo)
             addView(btBackup); addView(btRestore); addView(tvBackupInfo)
         }
 
         // Tab 7: О программе (включает проверку обновлений)
-        tab(L.t("О программе")) {
+        tab(L.t("О программе"), R.drawable.ic_tab_about, Theme.SetupTab.ABOUT) {
             addView(logoView(160, 62), LinearLayout.LayoutParams(dp(160), dp(62)).apply { bottomMargin = dp(10) })
             addView(tvVersion)
             addView(btUpd); addView(tvUpdStat)
@@ -1799,7 +1805,15 @@ class MainActivity : Activity() {
             btn.setTextColor(ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
                 intArrayOf(focusInk(), idle)))
+            styleSetupTab(btn, selected)
         }
+    }
+
+    /** Иконка вкладки: белая в обычном состоянии, цветная только в фокусе (как в главном меню). */
+    private fun styleSetupTab(btn: Button, selected: Boolean) {
+        val color = btn.tag as? Int ?: Color.WHITE
+        val iconColor = if (btn.isFocused) color else Color.WHITE
+        btn.compoundDrawables[0]?.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN)
     }
 
     /** Кнопка-«плитка» группы: ✓ показана, ✗ скрыта. */

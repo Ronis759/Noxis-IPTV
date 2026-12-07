@@ -64,4 +64,16 @@ object Theme {
         const val GROUPS = 0xFF9B59B6.toInt()   // группы — фиолетовый
         const val CATEGORY = 0xFF607D8B.toInt() // пользовательские группы — серо-синий
     }
+
+    /** Цвета иконок вкладок настроек — те же брендовые оттенки, что и в главном меню. */
+    object SetupTab {
+        const val SOURCES = Rail.ARCHIVE          // источники — синий
+        const val EPG = Rail.HISTORY              // телепрограмма — оранжевый
+        const val PLAYBACK = Rail.SETTINGS        // воспроизведение — зелёный
+        const val APPEARANCE = Rail.GROUPS        // оформление — фиолетовый
+        const val CHANNELS = Rail.FIND            // каналы — бирюзовый
+        const val KEYS = Rail.UPDATE              // кнопки пульта — красный
+        const val BACKUP = Rail.FAVORITE          // резервная копия — жёлтый
+        const val ABOUT = Rail.CATEGORY           // о программе — серо-синий
+    }
 }
