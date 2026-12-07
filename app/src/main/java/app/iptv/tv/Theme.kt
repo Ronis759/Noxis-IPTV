@@ -52,4 +52,16 @@ object Theme {
     val gray: Int get() = opaque(current.gray)
     /** Вторая строка списка (телепрограмма): светлее [gray]. */
     val sub: Int get() = opaque(current.sub)
+
+    /** Цвета значков левой панели — брендовые, не зависят от выбранной схемы оформления. */
+    object Rail {
+        const val UPDATE = 0xFFE74C3C.toInt()   // обновление — красный
+        const val SETTINGS = 0xFF2ECC71.toInt() // настройки — зелёный
+        const val ARCHIVE = 0xFF3498DB.toInt()  // архив — синий
+        const val HISTORY = 0xFFE67E22.toInt()  // история — оранжевый
+        const val FAVORITE = 0xFFF1C40F.toInt() // избранное — жёлтый
+        const val FIND = 0xFF1ABC9C.toInt()     // поиск — бирюзовый
+        const val GROUPS = 0xFF9B59B6.toInt()   // группы — фиолетовый
+        const val CATEGORY = 0xFF607D8B.toInt() // пользовательские группы — серо-синий
+    }
 }

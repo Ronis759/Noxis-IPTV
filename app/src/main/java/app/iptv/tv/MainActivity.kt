@@ -978,17 +978,17 @@ class MainActivity : Activity() {
     /** Левая панель: тонкая полоса значков и справа — группы (свёрнуты) и список каналов. */
     private fun buildChPanel() {
         val w = resources.displayMetrics.widthPixels
-        railUpd = railBtn("⇧", L.t("Обновление")) { updates.promptInstall() }
-        railSet = railBtn("⚙", L.t("Настройки")) { openSetup() }
-        railArc = railBtn("↺", L.t("Архив")) { if (cur != null) openArch() else toast(L.t("Сначала выберите канал")) }
-        railHist = railBtn("◷", L.t("История просмотра")) { selectGroup(G_HIST) }
+        railUpd = railBtn(R.drawable.ic_rail_update, L.t("Обновление"), Theme.Rail.UPDATE) { updates.promptInstall() }
+        railSet = railBtn(R.drawable.ic_rail_settings, L.t("Настройки"), Theme.Rail.SETTINGS) { openSetup() }
+        railArc = railBtn(R.drawable.ic_rail_archive, L.t("Архив"), Theme.Rail.ARCHIVE) { if (cur != null) openArch() else toast(L.t("Сначала выберите канал")) }
+        railHist = railBtn(R.drawable.ic_rail_history, L.t("История просмотра"), Theme.Rail.HISTORY) { selectGroup(G_HIST) }
         railHist.setOnLongClickListener {
             showHistoryClear()
             true
         }
-        railFav = railBtn("★", L.t("Избранное")) { selectGroup(G_FAV) }
-        railFind = railBtn("⌕", L.t("Поиск каналов")) { openFind() }
-        railGrp = railBtn("☰", L.t("Группы каналов")) { toggleGroupsOpen() }
+        railFav = railBtn(R.drawable.ic_rail_favorite, L.t("Избранное"), Theme.Rail.FAVORITE) { selectGroup(G_FAV) }
+        railFind = railBtn(R.drawable.ic_rail_find, L.t("Поиск каналов"), Theme.Rail.FIND) { openFind() }
+        railGrp = railBtn(R.drawable.ic_rail_groups, L.t("Группы каналов"), Theme.Rail.GROUPS) { toggleGroupsOpen() }
         rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1057,15 +1057,24 @@ class MainActivity : Activity() {
         refreshTitle()   // пустой список при запуске: в заголовке «Загрузка каналов…»
     }
 
-    /** Значок левой полосы: только пиктограмма; подпись показывается в заголовке списка, пока значок выбран. */
-    private fun railBtn(glyph: String, hint: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = glyph; textSize = 26f; gravity = Gravity.CENTER
+    /**
+     * Значок левой полосы: нейтральная плашка и векторная иконка, слегка подсвеченная цветом.
+     * Все иконки одного кегля (36 dp), подпись показывается в заголовке списка в фокусе.
+     */
+    private fun railBtn(iconRes: Int, hint: String, color: Int, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = ""
         isFocusable = true; isClickable = true
         contentDescription = hint
+        tag = color   // цвет подсветки иконки читается в styleRail()
+        gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { topMargin = dp(8) }
+        val icon = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, iconRes)?.mutate()
+        icon?.setBounds(0, 0, dp(36), dp(36))
+        setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
         setOnClickListener { onClick() }
         onFocusChangeListener = View.OnFocusChangeListener { _, has ->
             if (has) setRailHint(hint) else if (!railFocused()) setRailHint(null)
+            styleRail(this, false)
         }
     }
 
@@ -1158,9 +1167,8 @@ class MainActivity : Activity() {
         categoryRail.clear()
         if (!::rail.isInitialized) return
         val names = categories.names().filter { it !in hiddenGroups }
-        val icons = listOf("☆", "▣", "●", "◆", "◈", "✦", "⬟", "✿")
         names.forEachIndexed { index, name ->
-            categoryRail += railBtn(icons[index % icons.size], name) { selectGroup(name) }
+            categoryRail += railBtn(R.drawable.ic_rail_category, name, Theme.Rail.CATEGORY) { selectGroup(name) }
         }
         rail.removeViews(5, (rail.childCount - 6).coerceAtLeast(0))
         categoryRail.forEachIndexed { i, button -> rail.addView(button, 5 + i) }
@@ -1168,15 +1176,13 @@ class MainActivity : Activity() {
     }
 
     private fun styleRail(v: TextView, active: Boolean, special: Boolean = false) {
-        // стекло: в фокусе — акцентное, у активного пункта кромка акцентная
-        val normal = when {
-            special -> Theme.accent
-            active -> Glass.overWhite(Theme.card, 0x30)
-            else -> Theme.btn
-        }
+        // нейтральная плашка: в фокусе и у активного пункта — чуть светлее
+        val normal = if (active) Glass.overWhite(Theme.btn, 0x24) else Theme.btn
         v.background = Glass.bg(normal, focusFill(), 12f)
-        val idle = if (special) Theme.onAccent else if (active) Theme.accent else Color.WHITE
-        v.setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focusInk(), idle)))
+        // иконка слегка подсвечена цветом пункта; в фокусе — ярче
+        val color = v.tag as? Int ?: Color.WHITE
+        val iconColor = if (v.isFocused) Glass.overWhite(color, 0x40) else color
+        v.compoundDrawables[1]?.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN)
     }
 
     /** Ширина панели (список каналов и архив) — постоянная половина экрана. */
