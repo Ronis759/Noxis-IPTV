@@ -170,6 +170,8 @@ class MainActivity : Activity() {
     /** Окно ссылок: если задано, «Назад» сначала отменяет вопрос о несохранённых ссылках. */
     private var urlsDialogAsk: (() -> Boolean)? = null
     private var urlsDialogCancelAsk: (() -> Boolean)? = null
+    /** Окно ссылок: своя навигация ↓/←/→ по полям и кнопкам строк. null — обычная навигация. */
+    private var urlsDialogNav: ((Int, KeyEvent) -> Boolean)? = null
     private var pendingLocalPlaylistName = ""
     private var pendingLocalPlaylistKey = ""
     /** Подключённые источники (для списка групп) и раскрытые в нём источники. */
@@ -3288,7 +3290,7 @@ class MainActivity : Activity() {
         val code = codePollCode
         stopCodePoll()
         codeStatus = null
-        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null }
+        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null; urlsDialogNav = null }
         if (code != null) Thread { TransferCode.remove(code) }.start()
     }
 
@@ -3299,8 +3301,9 @@ class MainActivity : Activity() {
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
 
-        // Состояние строки: сохранённый адрес и кнопка («Сохранить» или ✕).
-        class Row(val box: LinearLayout, val ed: EditText, val btn: Button, var saved: String)
+        // Состояние строки: поле названия, поле ссылки, кнопка («Сохранить» или ✕).
+        class Row(val box: LinearLayout, val name: EditText, val ed: EditText, val btn: Button,
+                  var saved: String, var savedName: String)
 
         fun validLink(raw: String): Boolean {
             val s = raw.trim()
@@ -3312,47 +3315,59 @@ class MainActivity : Activity() {
 
         val rowList = ArrayList<Row>()
         fun paint(r: Row) {
-            val edited = r.ed.text.toString().trim() != r.saved
-            r.btn.text = if (edited) L.t("Сохранить") else "✕"
+            val edited = r.ed.text.toString().trim() != r.saved ||
+                r.name.text.toString().trim() != r.savedName
+            // Пустая строка — это поле для ввода следующей ссылки: на ней всегда «Сохранить».
+            r.btn.text = if (r.saved.isEmpty() || edited) L.t("Сохранить") else "✕"
         }
 
-        fun addRow(initial: String, focus: Boolean = false): Row {
+        fun addRow(initial: String, initialName: String = "", focus: Boolean = false): Row {
             lateinit var row: Row
+            val name = EditText(this).apply {
+                setText(initialName)
+                hint = L.t("Название")
+                setSingleLine()
+                isFocusable = true; isClickable = true
+                inputType = InputType.TYPE_CLASS_TEXT
+                minHeight = dp(44); minimumHeight = dp(44)  // пустое поле не схлопывается
+            }
             val ed = EditText(this).apply {
                 setText(initial)
                 hint = "http://…/playlist.m3u"
                 setSingleLine()
                 isFocusable = true; isClickable = true   // сохранённую ссылку можно править курсором
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                setOnKeyListener { v, key, ev ->
-                    if (ev.action == KeyEvent.ACTION_DOWN && key == KeyEvent.KEYCODE_DPAD_RIGHT &&
-                        (v as EditText).selectionStart >= (v.text?.length ?: 0)) {
-                        row.btn.requestFocus()
-                        true
-                    } else false
-                }
+                minHeight = dp(44); minimumHeight = dp(44)
             }
             val btn = tvButton("✕").apply {
                 gravity = Gravity.CENTER
                 minWidth = dp(110)
                 setPadding(dp(8), dp(8), dp(8), dp(8))
             }
+            // Слева — название и ссылка столбцом, справа — кнопка строки.
+            val fields = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(name, LinearLayout.LayoutParams(-1, -2))
+                addView(ed, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            }
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                addView(ed, LinearLayout.LayoutParams(0, -2, 1f))
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                addView(fields, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(btn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             }
-            row = Row(box, ed, btn, initial)
+            row = Row(box, name, ed, btn, initial, initialName)
             rowList.add(row)
             rows.addView(box)
             paint(row)
 
-            ed.addTextChangedListener(object : TextWatcher {
+            val watcher = object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) { paint(row) }
-            })
+            }
+            name.addTextChangedListener(watcher)
+            ed.addTextChangedListener(watcher)
 
             fun rebuildAndFocus(target: View) {
                 appDlgNavRebuild?.invoke()
@@ -3361,7 +3376,8 @@ class MainActivity : Activity() {
 
             btn.setOnClickListener {
                 val text = ed.text.toString().trim()
-                if (text == row.saved && row.saved.isNotEmpty()) {
+                val label = name.text.toString().trim()
+                if (text == row.saved && label == row.savedName && row.saved.isNotEmpty()) {
                     // уже сохранено и не менялось — кнопка ✕ удаляет ссылку
                     val at = rowList.indexOf(row)
                     rowList.remove(row); rows.removeView(box)
@@ -3378,7 +3394,10 @@ class MainActivity : Activity() {
                             ed.requestFocus()
                         } else {
                             row.saved = text
+                            row.savedName = label
                             ed.setText(text)
+                            name.setText(label)
+                            setCustomName(text, label)   // сразу сохраняем имя плейлиста
                             paint(row)
                             rebuildAndFocus(btn)   // кнопка стала ✕, фокус остаётся на ней
                             if (rowList.size < maxUrls) {
@@ -3395,9 +3414,57 @@ class MainActivity : Activity() {
         }
 
         val savedLinks = selectedList().filter { it !in localKeys }.take(maxUrls)
-        savedLinks.forEach { addRow(it) }
+        savedLinks.forEach { addRow(it, customName(it) ?: "") }
         // После последней сохранённой ссылки всегда одно пустое поле для ввода следующей.
         if (savedLinks.size < maxUrls) addRow("")
+
+        // Своя навигация пультом по строкам:
+        // из поля ввода ↓ → следующее поле (название → ссылка → название следующей строки),
+        // → из поля ссылки к кнопке строки (в конце текста), из кнопки ↓ → кнопка следующей строки.
+        urlsDialogNav = { key, ev ->
+            var handled = false
+            if (ev.action == KeyEvent.ACTION_DOWN) {
+                val focus = currentFocus
+                fun cellOf(v: View?): Pair<Int, Int>? {   // пара: индекс строки, 0=название 1=ссылка 2=кнопка
+                    if (v == null) return null
+                    rowList.forEachIndexed { i, r ->
+                        if (v === r.name) return i to 0
+                        if (v === r.ed) return i to 1
+                        if (v === r.btn) return i to 2
+                    }
+                    return null
+                }
+                val cell = cellOf(focus)
+                if (cell != null) {
+                    val (i, col) = cell
+                    when {
+                        key == KeyEvent.KEYCODE_DPAD_RIGHT && col == 1 -> {
+                            rowList[i].btn.requestFocus(); handled = true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_LEFT && col == 2 -> {
+                            rowList[i].ed.requestFocus(); handled = true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            val n = when (col) {
+                                0 -> rowList[i].ed
+                                1 -> rowList.getOrNull(i + 1)?.name ?: rowList[i].btn
+                                else -> rowList.getOrNull(i + 1)?.btn ?: rowList[i].btn
+                            }
+                            n.requestFocus(); handled = true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_UP -> {
+                            val n = when (col) {
+                                0 -> rowList.getOrNull(i - 1)?.btn ?: rowList[i].name
+                                1 -> rowList[i].name
+                                else -> rowList.getOrNull(i - 1)?.btn ?: rowList[i].ed
+                            }
+                            n.requestFocus(); handled = true
+                        }
+                    }
+                }
+            }
+            handled
+        }
 
         // Вопрос при закрытии с несохранённым текстом:不高 подменяем кнопки внизу окна.
         var askHost: LinearLayout? = null
@@ -3405,7 +3472,9 @@ class MainActivity : Activity() {
         var askSkip: Button? = null
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun confirmSave(): Boolean {
-            val edited = rowList.filter { it.ed.text.toString().trim() != it.saved }
+            val edited = rowList.filter {
+                it.ed.text.toString().trim() != it.saved || it.name.text.toString().trim() != it.savedName
+            }
             if (edited.isEmpty()) return true
             // если есть несохранённый текст — показываем вопрос вместо закрытия
             askHost?.visibility = View.VISIBLE
@@ -3447,6 +3516,8 @@ class MainActivity : Activity() {
                                     toast(L.t("Этот плейлист уже добавлен")); it.ed.requestFocus(); return@setOnClickListener
                                 }
                                 it.saved = t
+                                it.savedName = it.name.text.toString().trim()
+                                setCustomName(t, it.savedName)
                             }
                         }
                         applyClose(false)
@@ -4495,7 +4566,10 @@ class MainActivity : Activity() {
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (urlsDialogNav?.invoke(k, e) == true) return true
+                    if (k != KeyEvent.KEYCODE_DPAD_UP && k != KeyEvent.KEYCODE_DPAD_DOWN) return super.dispatchKeyEvent(e)
                     if (e.action == KeyEvent.ACTION_DOWN && appDlgItems.isNotEmpty()) {
                         var i = appDlgItems.indexOfFirst { it.hasFocus() }
                         if (i < 0) i = appDlgItems.indexOfFirst { it === window.currentFocus }

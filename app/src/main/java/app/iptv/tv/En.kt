@@ -394,6 +394,7 @@ object En {
         "Можно добавить не больше 10 источников" to "You can add no more than 10 sources",
         "Ссылки на плейлисты (до 10)" to "Playlist links (up to 10)",
         "Ссылки на плейлисты (до 10 шт)" to "Playlist links (up to 10)",
+        "Название" to "Name",
         "Есть несохранённые ссылки. Сохранить?" to "You have unsaved links. Save them?",
         "Не сохранять" to "Discard",
         "Ссылка должна начинаться с http:// или https://" to "The link must start with http:// or https://",
