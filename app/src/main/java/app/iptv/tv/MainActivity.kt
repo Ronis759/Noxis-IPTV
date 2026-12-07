@@ -167,6 +167,9 @@ class MainActivity : Activity() {
     private val codePoll = object : Runnable {
         override fun run() = pollCode()
     }
+    /** Окно ссылок: если задано, «Назад» сначала отменяет вопрос о несохранённых ссылках. */
+    private var urlsDialogAsk: (() -> Boolean)? = null
+    private var urlsDialogCancelAsk: (() -> Boolean)? = null
     private var pendingLocalPlaylistName = ""
     private var pendingLocalPlaylistKey = ""
     /** Подключённые источники (для списка групп) и раскрытые в нём источники. */
@@ -3285,71 +3288,197 @@ class MainActivity : Activity() {
         val code = codePollCode
         stopCodePoll()
         codeStatus = null
-        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null }
+        if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null }
         if (code != null) Thread { TransferCode.remove(code) }.start()
     }
 
     /** «Ссылка на плейлист»: до 10 ссылок в одном окне. */
     private fun showUrlsDialog() {
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
         val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
         val maxUrls = (MAX_SOURCES - localKeys.size).coerceAtLeast(1)
-        fun addRow(text: String): EditText {
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(rows) }
+
+        // Состояние строки: сохранённый адрес и кнопка («Сохранить» или ✕).
+        class Row(val box: LinearLayout, val ed: EditText, val btn: Button, var saved: String)
+
+        fun validLink(raw: String): Boolean {
+            val s = raw.trim()
+            if (s.length < 8 || s.any { it.isWhitespace() }) return false
+            val low = s.lowercase(Locale.getDefault())
+            if (!low.startsWith("http://") && !low.startsWith("https://")) return false
+            return TransferCode.validUrl(s)
+        }
+
+        val rowList = ArrayList<Row>()
+        fun paint(r: Row) {
+            val edited = r.ed.text.toString().trim() != r.saved
+            r.btn.text = if (edited) L.t("Сохранить") else "✕"
+        }
+
+        fun addRow(initial: String, focus: Boolean = false): Row {
+            lateinit var row: Row
             val ed = EditText(this).apply {
-                setText(text)
+                setText(initial)
                 hint = "http://…/playlist.m3u"
                 setSingleLine()
-                // адресный тип ввода: на экранной клавиатуре есть «/», «.» и «.com»
+                isFocusable = true; isClickable = true   // сохранённую ссылку можно править курсором
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                setOnKeyListener { v, key, ev ->
+                    if (ev.action == KeyEvent.ACTION_DOWN && key == KeyEvent.KEYCODE_DPAD_RIGHT &&
+                        (v as EditText).selectionStart >= (v.text?.length ?: 0)) {
+                        row.btn.requestFocus()
+                        true
+                    } else false
+                }
             }
-            val del = tvButton("✕")
-            val row = LinearLayout(this).apply {
+            val btn = tvButton("✕").apply {
+                gravity = Gravity.CENTER
+                minWidth = dp(110)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+            }
+            val box = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(8), dp(2), dp(8), dp(2))
                 addView(ed, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(del, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+                addView(btn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             }
-            // Удаление строки: порядок обхода пересобираем, фокус — в поле, вставшее на её место
-            // (в последней строке — в предыдущее поле, а не на кнопку «Отмена» под окном)
-            del.setOnClickListener {
-                val at = appDlgItems.indexOf(del)
-                rows.removeView(row)
-                appDlgNavRebuild?.invoke()
-                val fields = appDlgItems.filterIsInstance<EditText>()
-                val target = if (fields.isEmpty()) appDlgItems.lastOrNull()
-                else fields[(if (at < 0) 0 else at / 2).coerceAtMost(fields.size - 1)]
-                target?.post { if (appDlg != null) target.requestFocus() }
-            }
-            rows.addView(row)
-            return ed
-        }
-        selectedList().filter { it !in localKeys }.ifEmpty { listOf("") }.take(maxUrls).forEach { addRow(it) }
-        showOverlayDialog(L.t("Ссылки на плейлисты (до 10)"), scroll, 420, true,
-            L.t("＋ Добавить ещё") to {
-                if (rows.childCount < maxUrls) {
-                    val ed = addRow("")
-                    // Новая строка должна попасть в обход пультом и сразу получить фокус:
-                    // иначе ↓ с крестика уводит на эту кнопку, а в поле не попасть
-                    appDlgNavRebuild?.invoke()
-                    ed.post { if (appDlg != null) ed.requestFocus() }
-                }
-            },
-            L.t("Отмена") to { closeAppDlg() },
-            L.t("Сохранить и загрузить") to {
-                val urls = (0 until rows.childCount).mapNotNull { i ->
-                    ((rows.getChildAt(i) as LinearLayout).getChildAt(0) as EditText).text.toString().trim()
-                }.filter { it.isNotEmpty() }.distinct()
-                if (urls.isEmpty() && localKeys.isEmpty()) {
-                    toast(L.t("Введите ссылку на плейлист"))
-                } else {
-                    val known = savedPlaylists().map { it.pl }.toHashSet()
-                    urls.forEach { if (it !in known) savePlaylist(Iptv.hostOf(it), it, "") }
-                    closeAppDlg()
-                    setSelected(urls + localKeys)
-                    closePanels()
-                    loadAll(false)
-                }
+            row = Row(box, ed, btn, initial)
+            rowList.add(row)
+            rows.addView(box)
+            paint(row)
+
+            ed.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) { paint(row) }
             })
+
+            fun rebuildAndFocus(target: View) {
+                appDlgNavRebuild?.invoke()
+                target.post { if (appDlg != null) target.requestFocus() }
+            }
+
+            btn.setOnClickListener {
+                val text = ed.text.toString().trim()
+                if (text == row.saved && row.saved.isNotEmpty()) {
+                    // уже сохранено и не менялось — кнопка ✕ удаляет ссылку
+                    val at = rowList.indexOf(row)
+                    rowList.remove(row); rows.removeView(box)
+                    rebuildAndFocus(rowList.getOrNull(at.coerceAtMost(rowList.size - 1))?.ed
+                        ?: appDlgItems.lastOrNull() ?: btn)
+                } else {
+                    if (!validLink(text)) {
+                        toast(L.t("Ссылка должна начинаться с http:// или https://"))
+                        ed.requestFocus()
+                    } else {
+                        val others = rowList.filter { it !== row }.map { it.ed.text.toString().trim() }
+                        if (text in others || text in localKeys) {
+                            toast(L.t("Этот плейлист уже добавлен"))
+                            ed.requestFocus()
+                        } else {
+                            row.saved = text
+                            ed.setText(text)
+                            paint(row)
+                            rebuildAndFocus(btn)   // кнопка стала ✕, фокус остаётся на ней
+                            if (rowList.size < maxUrls) {
+                                val next = addRow("")
+                                appDlgNavRebuild?.invoke()
+                                next.ed.post { if (appDlg != null) next.ed.requestFocus() }
+                            }
+                        }
+                    }
+                }
+            }
+            if (focus) ed.post { if (appDlg != null) ed.requestFocus() }
+            return row
+        }
+
+        val savedLinks = selectedList().filter { it !in localKeys }
+        if (savedLinks.isEmpty()) addRow("") else savedLinks.take(maxUrls).forEach { addRow(it) }
+
+        // Вопрос при закрытии с несохранённым текстом:不高 подменяем кнопки внизу окна.
+        var askHost: LinearLayout? = null
+        var askSave: Button? = null
+        var askSkip: Button? = null
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun confirmSave(): Boolean {
+            val edited = rowList.filter { it.ed.text.toString().trim() != it.saved }
+            if (edited.isEmpty()) return true
+            // если есть несохранённый текст — показываем вопрос вместо закрытия
+            askHost?.visibility = View.VISIBLE
+            appDlgNavRebuild?.invoke()
+            askSave?.post { if (appDlg != null) askSave?.requestFocus() }
+            return false
+        }
+        fun applyClose(dropUnsaved: Boolean) {
+            if (dropUnsaved) rowList.removeAll { it.saved.isEmpty() }
+            val urls = rowList.map { it.saved }.filter { it.isNotEmpty() }.distinct()
+            val known = savedPlaylists().map { it.pl }.toHashSet()
+            urls.forEach { if (it !in known) savePlaylist(Iptv.hostOf(it), it, "") }
+            val final = urls + localKeys
+            closeAppDlg()
+            setSelected(final)
+            closePanels()
+            loadAll(false)
+        }
+        askHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(TextView(this@MainActivity).apply {
+                text = L.t("Есть несохранённые ссылки. Сохранить?")
+                textSize = 15f; setTextColor(Theme.accent); gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(4))
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                askSave = tvButton(L.t("Сохранить")).apply {
+                    gravity = Gravity.CENTER
+                    setOnClickListener {
+                        // сохраняем все Field'ы, у которых есть текст
+                        rowList.forEach {
+                            val t = it.ed.text.toString().trim()
+                            if (t.isNotEmpty() && t != it.saved) {
+                                if (!validLink(t)) { toast(L.t("Ссылка должна начинаться с http:// или https://")); it.ed.requestFocus(); return@setOnClickListener }
+                                if (t in rowList.filter { x -> x !== it }.map { x -> x.ed.text.toString().trim() } || t in localKeys) {
+                                    toast(L.t("Этот плейлист уже добавлен")); it.ed.requestFocus(); return@setOnClickListener
+                                }
+                                it.saved = t
+                            }
+                        }
+                        applyClose(false)
+                    }
+                }
+                askSkip = tvButton(L.t("Не сохранять")).apply {
+                    gravity = Gravity.CENTER
+                    setOnClickListener { applyClose(true) }
+                }
+                addView(askSave, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                addView(askSkip, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        val close = tvButton(L.t("Закрыть")).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { if (confirmSave()) applyClose(false) }
+        }
+        bottom.addView(askHost)
+        bottom.addView(close, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(bottom, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+        showOverlayDialog(L.t("Ссылки на плейлисты (до 10 шт)"), content, 0, true)
+        urlsDialogAsk = { askHost?.visibility == View.VISIBLE }
+        urlsDialogCancelAsk = {
+            askHost?.visibility = View.GONE
+            appDlgNavRebuild?.invoke()
+            close.post { if (appDlg != null) close.requestFocus() }
+            true
+        }
+        appDlgNavRebuild?.invoke()
     }
 
     /* ---------- передача плейлистов с телефона по коду ---------- */
@@ -4356,7 +4485,14 @@ class MainActivity : Activity() {
         // обычный поиск фокуса находит кнопки меню, оставшиеся под окном, и выделение «уходит» из окна
         if (appDlg != null) {
             when (k) {
-                KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) closeAppDlg(); return true }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (e.action == KeyEvent.ACTION_UP) {
+                        if (urlsDialogAsk?.invoke() == true && urlsDialogCancelAsk?.invoke() == true) {
+                            // вопрос о несохранённых ссылках убран, окно остаётся открытым
+                        } else closeAppDlg()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (e.action == KeyEvent.ACTION_DOWN && appDlgItems.isNotEmpty()) {
                         var i = appDlgItems.indexOfFirst { it.hasFocus() }
