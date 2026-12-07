@@ -3342,6 +3342,8 @@ class MainActivity : Activity() {
             val btn = tvButton("✕").apply {
                 gravity = Gravity.CENTER
                 minWidth = dp(110)
+                // высота кнопки = высота двух полей (название + ссылка) + зазор между ними
+                minHeight = dp(92); minimumHeight = dp(92)
                 setPadding(dp(8), dp(8), dp(8), dp(8))
             }
             // Слева — название и ссылка столбцом, справа — кнопка строки.
@@ -3354,7 +3356,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(8), dp(6), dp(8), dp(6))
                 addView(fields, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(btn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+                addView(btn, LinearLayout.LayoutParams(-2, dp(92)).apply { leftMargin = dp(8) })
             }
             row = Row(box, name, ed, btn, initial, initialName)
             rowList.add(row)
@@ -3413,52 +3415,52 @@ class MainActivity : Activity() {
             return row
         }
 
+        val closeHolder = arrayOf<Button?>(null)   //«Закрыть» создаётся ниже, ссылка нужна навигации
         val savedLinks = selectedList().filter { it !in localKeys }.take(maxUrls)
         savedLinks.forEach { addRow(it, customName(it) ?: "") }
         // После последней сохранённой ссылки всегда одно пустое поле для ввода следующей.
         if (savedLinks.size < maxUrls) addRow("")
 
-        // Своя навигация пультом по строкам:
-        // из поля ввода ↓ → следующее поле (название → ссылка → название следующей строки),
-        // → из поля ссылки к кнопке строки (в конце текста), из кнопки ↓ → кнопка следующей строки.
+        // Навигация по сетке: строки — плейлисты, столбцы — название (0), ссылка (1), кнопка (2).
+        // ↑/↓ двигаются в том же столбце, ←/→ — между столбцами внутри строки (с замыканием
+        // на край próximой строки), вниз с последней кнопки — на «Закрыть».
         urlsDialogNav = { key, ev ->
             var handled = false
             if (ev.action == KeyEvent.ACTION_DOWN) {
                 val focus = currentFocus
-                fun cellOf(v: View?): Pair<Int, Int>? {   // пара: индекс строки, 0=название 1=ссылка 2=кнопка
+                fun cellOf(v: View?): Pair<Int, Int>? {
                     if (v == null) return null
                     rowList.forEachIndexed { i, r ->
                         if (v === r.name) return i to 0
                         if (v === r.ed) return i to 1
                         if (v === r.btn) return i to 2
                     }
+                    if (v === closeHolder[0]) return rowList.size to 2   // «Закрыть» — как бы строка ниже кнопок
                     return null
+                }
+                fun at(i: Int, col: Int): View? = when {
+                    i >= rowList.size -> closeHolder[0]
+                    col == 0 -> rowList[i].name
+                    col == 1 -> rowList[i].ed
+                    else -> rowList[i].btn
                 }
                 val cell = cellOf(focus)
                 if (cell != null) {
                     val (i, col) = cell
-                    when {
-                        key == KeyEvent.KEYCODE_DPAD_RIGHT && col == 1 -> {
-                            rowList[i].btn.requestFocus(); handled = true
+                    when (key) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (i > 0) { at(i - 1, col)?.requestFocus(); handled = true }
                         }
-                        key == KeyEvent.KEYCODE_DPAD_LEFT && col == 2 -> {
-                            rowList[i].ed.requestFocus(); handled = true
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (i < rowList.size) { at(i + 1, col)?.requestFocus(); handled = true }
                         }
-                        key == KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            val n = when (col) {
-                                0 -> rowList[i].ed
-                                1 -> rowList.getOrNull(i + 1)?.name ?: rowList[i].btn
-                                else -> rowList.getOrNull(i + 1)?.btn ?: rowList[i].btn
-                            }
-                            n.requestFocus(); handled = true
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (col < 2) { at(i, col + 1)?.requestFocus(); handled = true }
+                            else if (i + 1 < rowList.size) { at(i + 1, 0)?.requestFocus(); handled = true }
                         }
-                        key == KeyEvent.KEYCODE_DPAD_UP -> {
-                            val n = when (col) {
-                                0 -> rowList.getOrNull(i - 1)?.btn ?: rowList[i].name
-                                1 -> rowList[i].name
-                                else -> rowList.getOrNull(i - 1)?.btn ?: rowList[i].ed
-                            }
-                            n.requestFocus(); handled = true
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (col > 0) { at(i, col - 1)?.requestFocus(); handled = true }
+                            else if (i > 0) { at(i - 1, 2)?.requestFocus(); handled = true }
                         }
                     }
                 }
@@ -3535,6 +3537,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setOnClickListener { if (confirmSave()) applyClose(false) }
         }
+        closeHolder[0] = close
         bottom.addView(askHost)
         bottom.addView(close, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
