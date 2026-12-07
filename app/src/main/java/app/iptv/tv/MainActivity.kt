@@ -1373,6 +1373,7 @@ class MainActivity : Activity() {
                     prefs.edit().remove("epgsrc").remove("epgtime").apply()
                     epgUpdatedAt = 0L; epg = emptyMap(); Session.epg = emptyMap()
                     epgStatus = L.t("кэш сброшен — обновите программу")
+        btEpgProfile.text = epgProfileLabel()
                     refreshEpgStat()
                     toast(L.t("Кэш программы сброшен"))
                 } catch (e: Exception) { toast(L.t("Не удалось сбросить кэш")) }
@@ -2401,6 +2402,7 @@ class MainActivity : Activity() {
         btGlass.text = glassLabel()
         btTvos.text = tvosLabel()
         btClock.text = clockLabel()
+        btEpgProfile.text = epgProfileLabel()
         refreshEpgStat()
         // новое меню: табы, первый таб "Источники" открыт по умолчанию
         selectSetupTab(0)
