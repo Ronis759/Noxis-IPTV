@@ -212,14 +212,14 @@ class MainActivity : Activity() {
     private lateinit var seekR: TextView
     // левая полоса значков (обновление, настройки, архив, избранное, поиск, группы)
     private lateinit var rail: LinearLayout
-    private lateinit var railUpd: TextView
-    private lateinit var railSet: TextView
-    private lateinit var railArc: TextView
-    private lateinit var railHist: TextView
-    private lateinit var railFav: TextView
-    private lateinit var railFind: TextView
-    private lateinit var railGrp: TextView
-    private val categoryRail = ArrayList<TextView>()
+    private lateinit var railUpd: ImageView
+    private lateinit var railSet: ImageView
+    private lateinit var railArc: ImageView
+    private lateinit var railHist: ImageView
+    private lateinit var railFav: ImageView
+    private lateinit var railFind: ImageView
+    private lateinit var railGrp: ImageView
+    private val categoryRail = ArrayList<ImageView>()
     private var groupsOpen = false                             // развёрнут список групп рядом с каналами
     private var railHintText: String? = null                   // подпись выбранного значка (показывается в заголовке списка)
     // окно настроек
@@ -1058,19 +1058,16 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Значок левой полосы: нейтральная плашка и векторная иконка, слегка подсвеченная цветом.
-     * Все иконки одного кегля (36 dp), подпись показывается в заголовке списка в фокусе.
+     * Значок левой полосы: нейтральная плашка и векторная иконка почти на всю плашку, строго по центру.
+     * Все иконки одного кегля, слегка подсвечены цветом; подпись в заголовке списка в фокусе.
      */
-    private fun railBtn(iconRes: Int, hint: String, color: Int, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = ""
+    private fun railBtn(iconRes: Int, hint: String, color: Int, onClick: () -> Unit): ImageView = ImageView(this).apply {
         isFocusable = true; isClickable = true
         contentDescription = hint
         tag = color   // цвет подсветки иконки читается в styleRail()
-        gravity = Gravity.CENTER
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setImageDrawable(androidx.core.content.ContextCompat.getDrawable(this@MainActivity, iconRes)?.mutate())
         layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { topMargin = dp(8) }
-        val icon = androidx.core.content.ContextCompat.getDrawable(this@MainActivity, iconRes)?.mutate()
-        icon?.setBounds(0, 0, dp(36), dp(36))
-        setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
         setOnClickListener { onClick() }
         onFocusChangeListener = View.OnFocusChangeListener { _, has ->
             if (has) setRailHint(hint) else if (!railFocused()) setRailHint(null)
@@ -1175,14 +1172,15 @@ class MainActivity : Activity() {
         refreshRail()
     }
 
-    private fun styleRail(v: TextView, active: Boolean, special: Boolean = false) {
+    private fun styleRail(v: ImageView, active: Boolean, special: Boolean = false) {
         // нейтральная плашка: в фокусе и у активного пункта — чуть светлее
         val normal = if (active) Glass.overWhite(Theme.btn, 0x24) else Theme.btn
         v.background = Glass.bg(normal, focusFill(), 12f)
-        // иконка слегка подсвечена цветом пункта; в фокусе — ярче
+        // иконка почти на всю плашку, строго по центру (размер задан в vector drawable)
+        // слегка подсвечена цветом пункта; в фокусе — ярче
         val color = v.tag as? Int ?: Color.WHITE
         val iconColor = if (v.isFocused) Glass.overWhite(color, 0x40) else color
-        v.compoundDrawables[1]?.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN)
+        v.drawable?.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN)
     }
 
     /** Ширина панели (список каналов и архив) — постоянная половина экрана. */
