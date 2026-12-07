@@ -1373,7 +1373,6 @@ class MainActivity : Activity() {
                     prefs.edit().remove("epgsrc").remove("epgtime").apply()
                     epgUpdatedAt = 0L; epg = emptyMap(); Session.epg = emptyMap()
                     epgStatus = L.t("кэш сброшен — обновите программу")
-        btEpgProfile.text = epgProfileLabel()
                     refreshEpgStat()
                     toast(L.t("Кэш программы сброшен"))
                 } catch (e: Exception) { toast(L.t("Не удалось сбросить кэш")) }
@@ -1389,6 +1388,19 @@ class MainActivity : Activity() {
             addView(btEpgReset)
             addView(tvStat)
         }
+
+        // Явный порядок фокуса пультом внутри вкладки «Телепрограмма»:
+        // иначе стандартный focusSearch перескакивает field() с шести полей.
+        etEpg.id = View.generateViewId(); etTz.id = View.generateViewId()
+        btEpgProfile.id = View.generateViewId(); btEpg.id = View.generateViewId(); btEpgReset.id = View.generateViewId()
+        etEpg.nextFocusDownId = etTz.id
+        etTz.nextFocusUpId = etEpg.id
+        etTz.nextFocusDownId = btEpgProfile.id
+        btEpgProfile.nextFocusUpId = etTz.id
+        btEpgProfile.nextFocusDownId = btEpg.id
+        btEpg.nextFocusUpId = btEpgProfile.id
+        btEpg.nextFocusDownId = btEpgReset.id
+        btEpgReset.nextFocusUpId = btEpg.id
         // ----- Воспроизведение -----
         btType = small(tvButton("")).apply {
             setOnClickListener {
@@ -4795,6 +4807,18 @@ class MainActivity : Activity() {
             if (chPanel.visibility == View.VISIBLE && chList.hasFocus() && (k == KeyEvent.KEYCODE_PROG_GREEN || k == KeyEvent.KEYCODE_POUND)) {
                 if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) startMove()
                 return true
+            }
+            // Настройки: если открыта экранная клавиатура, ↑/↓ сначала прячут её и
+            // двигают фокус по полям — иначе клавиатура съедает стрелки и поле «проскакивает».
+            if (setup.visibility == View.VISIBLE && e.action == KeyEvent.ACTION_DOWN &&
+                (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                val f = currentFocus
+                if (f is EditText) {
+                    hideKeyboardFor(f)
+                    val dir = if (k == KeyEvent.KEYCODE_DPAD_UP) View.FOCUS_UP else View.FOCUS_DOWN
+                    f.focusSearch(dir)?.requestFocus()
+                    return true
+                }
             }
             return super.dispatchKeyEvent(e)
         }
