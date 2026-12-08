@@ -2457,7 +2457,7 @@ class MainActivity : Activity() {
         tvSrv.text = srvLabel()
         tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
             L.t("Подключено к сайту — плейлистами можно управлять в браузере")
-        else L.t("Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать телевизор.")
+        else L.t("Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать устройство.")
         btType.text = typeLabel()
         btSort.text = L.f("Порядок каналов: {0}", L.t(sortNames[sortMode].orEmpty()))
         btStart.text = startLabel()
@@ -4384,7 +4384,7 @@ class MainActivity : Activity() {
         prefs.edit().remove("devlinked").remove("devrev").remove("devsig").apply()
         ui.removeCallbacks(deviceSyncTick)
         closeAppDlg()
-        if (::tvLink.isInitialized) tvLink.text = L.t("Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать телевизор.")
+        if (::tvLink.isInitialized) tvLink.text = L.t("Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать устройство.")
         toast(L.t("Телевизор отключён от сайта"))
     }
 
