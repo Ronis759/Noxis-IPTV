@@ -3589,6 +3589,15 @@ class MainActivity : Activity() {
                             setSelected(listOf(keys[0]))
                             toast(L.t("Плейлист удалён. Открыт другой плейлист."))
                             closePanels(); loadAll(false)
+                        } else if (isCurrent && keys.isEmpty()) {
+                            // Удалён последний плейлист — очищаем каналы и экран,
+                            // иначе старые каналы остаются в списке.
+                            applyChannels(emptyList(), L.t("Плейлист удалён. Источников нет."))
+                            Session.clear()
+                            refreshRail()
+                            toast(L.t("Плейлист удалён. Источников нет."))
+                            closeAppDlg()
+                            openSetup()
                         } else {
                             toast(L.t("Плейлист удалён"))
                             showPlaylistsDialog(idx.coerceAtMost(maxOf(kept.size - 1, 0)).coerceAtLeast(0))
@@ -4221,9 +4230,16 @@ class MainActivity : Activity() {
                 }
                 val changed = try { pullDevice() } catch (e: Exception) { false }
                 if (changed) ui.post {
-                    toast(L.t("Плейлисты обновлены с сайта"))
-                    closePanels()
-                    loadAll(false, announce = false)
+                    // Сайт отправил пустой список — очищаем каналы и экран, иначе старые каналы остаются.
+                    if (selectedList().isEmpty()) {
+                        applyChannels(emptyList(), L.t("Плейлисты обновлены с сайта. Источников нет."))
+                        Session.clear()
+                        refreshRail()
+                    } else {
+                        toast(L.t("Плейлисты обновлены с сайта"))
+                        closePanels()
+                        loadAll(false, announce = false)
+                    }
                 }
             }.start()
             ui.postDelayed(this, DeviceLink.SYNC_MS)
