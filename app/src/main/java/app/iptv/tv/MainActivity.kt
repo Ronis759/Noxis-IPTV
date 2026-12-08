@@ -3419,7 +3419,7 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
             isFocusable = false
-            isFillViewport = true
+            // Без fillViewport: он центрирует короткий список по вертикали и строки «пропадают».
             addView(box)
         }
         var rows = listOf<Server>()
