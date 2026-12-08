@@ -140,6 +140,8 @@ class MainActivity : Activity() {
     private lateinit var btSort: Button
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
     private lateinit var tvStat: TextView
+    /** Статус привязки телевизора к сайту во вкладке «Источники». */
+    private lateinit var tvLink: TextView
     private lateinit var btEpgProfile: Button
     private lateinit var btEpgReset: Button
 
@@ -158,7 +160,7 @@ class MainActivity : Activity() {
         override fun run() {
             val t = codeTimer ?: return
             val code = codePollCode ?: return
-            val left = TransferCode.TTL_MS - (System.currentTimeMillis() - codePollStart)
+            val left = DeviceLink.TTL_MS - (System.currentTimeMillis() - codePollStart)
             if (left <= 0) {
                 t.text = L.t("Код истёк")
                 return
@@ -572,6 +574,10 @@ class MainActivity : Activity() {
                 loadAll(announce = false)
             } else openSetup()
         } else if (keep) restoreSession() else loadAll(announce = false)
+        if (prefs.getString("devlinked", "")?.isNotEmpty() == true) {
+            ui.removeCallbacks(deviceSyncTick)
+            ui.postDelayed(deviceSyncTick, 0)
+        }
         refreshRail()
         updates.check(false)
     }
@@ -1364,6 +1370,7 @@ class MainActivity : Activity() {
             setOnClickListener { if (applySource(true) == 2) closePanels() }
         }
         tvStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(4), 0, 0) }
+        tvLink = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(2), 0, 0) }
         btEpg = small(tvButton(L.t("Обновить программу передач"))).apply {
             setOnClickListener {
                 if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")) } else {
@@ -1659,6 +1666,7 @@ class MainActivity : Activity() {
             addView(label(L.t("Добавить источник")))
             addView(btOpenPlaylist)
             addView(btCodeSrc); addView(btFileSrc); addView(btUrlSrc)
+            addView(tvLink)
             addView(View(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
                     topMargin = dp(10); bottomMargin = dp(2)
@@ -2433,6 +2441,9 @@ class MainActivity : Activity() {
 
         etTz.setText(Tz.format(tzMin()))
         tvSrv.text = srvLabel()
+        tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
+            L.t("Подключено к сайту — плейлистами можно управлять в браузере")
+        else L.t("Не подключено к сайту. «Добавить по коду» — один раз привязать телевизор.")
         btType.text = typeLabel()
         btSort.text = L.f("Порядок каналов: {0}", L.t(sortNames[sortMode].orEmpty()))
         btStart.text = startLabel()
@@ -3265,6 +3276,7 @@ class MainActivity : Activity() {
             .putString("srvn", clean.joinToString(", ") { sourceName(it) }).apply()
         etPl.setText(joined)
         tvSrv.text = srvLabel()
+        pushDeviceAsync()
     }
 
     /** Подпись источника: своё имя, имя из сохранённых плейлистов, «Локальный файл» или адрес сервера. */
@@ -3386,7 +3398,7 @@ class MainActivity : Activity() {
         codeStatus = null
         if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null; urlsDialogNav = null; urlsDialogHideKeyboard = null }
         urlKbOpen = false
-        if (code != null) Thread { TransferCode.remove(code) }.start()
+        if (code != null) Thread { DeviceLink.removePair(code) }.start()
     }
 
     /** «Ссылка на плейлист»: до 10 ссылок в одном окне. */
@@ -3405,7 +3417,7 @@ class MainActivity : Activity() {
             if (s.length < 8 || s.any { it.isWhitespace() }) return false
             val low = s.lowercase(Locale.getDefault())
             if (!low.startsWith("http://") && !low.startsWith("https://")) return false
-            return TransferCode.validUrl(s)
+            return DeviceLink.validUrl(s)
         }
 
         val rowList = ArrayList<Row>()
@@ -3711,21 +3723,87 @@ class MainActivity : Activity() {
         appDlgNavRebuild?.invoke()
     }
 
-    /* ---------- передача плейлистов с телефона по коду ---------- */
+    /* ---------- привязка устройства и синхронизация плейлистов с сайта ---------- */
 
-    /** «Добавить по коду»: нарядное окно с логотипом, кодом, QR и обратным отсчётом. */
-    private fun showCodeDialog() {
-        if (selectedList().size >= MAX_SOURCES) {
-            toast(L.t("Можно добавить не больше 10 источников"))
-            return
+    /** ID этого телевизора в облаке. Не входит в резервную копию настроек (иначе копируется на другой ТВ). */
+    private fun deviceId(): String {
+        var id = prefs.getString("devid", "") ?: ""
+        if (!DeviceLink.validId(id)) {
+            id = DeviceLink.newId()
+            prefs.edit().putString("devid", id).apply()
         }
-        val code = TransferCode.newCode()
+        return id
+    }
+
+    /** Текущие плейлисты для облака: только ссылки, локальные файлы остаются на телевизоре. */
+    private fun linkedItems(): List<DeviceLink.Item> =
+        savedPlaylists().filter { DeviceLink.validUrl(it.pl) }.take(DeviceLink.MAX_ITEMS)
+            .map { DeviceLink.Item(it.name, it.pl, it.epg) }
+
+    /** Имя телевизора в списке устройств сайта. */
+    private fun deviceName(): String = L.t("Noxis IPTV") + " · " +
+        (android.os.Build.MODEL ?: L.t("Android TV")).take(DeviceLink.NAME_MAX / 2)
+
+    /** Публикует плейлисты с телевизора. Вызывать из фонового потока. */
+    private fun pushDevice() {
+        if (prefs.getString("devlinked", "")?.isEmpty() != false) return
+        val id = deviceId()
+        val rev = (prefs.getInt("devrev", 0) + 1).coerceAtMost(Int.MAX_VALUE - 1)
+        try {
+            DeviceLink.saveDevice(id, rev, deviceName(), linkedItems())
+            prefs.edit().putInt("devrev", rev).apply()
+        } catch (e: Exception) {
+            // нет связи — в следующий раз отправим этот же список с тем же номером
+        }
+    }
+
+    /** Выгрузить изменения плейлистов на сайт (после локального редактирования). */
+    private fun pushDeviceAsync() {
+        if (prefs.getString("devlinked", "")?.isEmpty() != false) return
+        Thread { pushDevice() }.start()
+    }
+
+    /** Забрать плейлисты с сайта; true — список изменился. Вызывать из фонового потока. */
+    private fun pullDevice(): Boolean {
+        if (prefs.getString("devlinked", "")?.isEmpty() != false) return false
+        val dev = DeviceLink.readDevice(deviceId()) ?: return false
+        val localRev = prefs.getInt("devrev", 0)
+        if (dev.rev <= localRev) return false
+        val locals = selectedList().filter { it == "local" || it.startsWith("local:") }
+        val urls = dev.items.map { it.url }.filter { DeviceLink.validUrl(it) }.distinct().take(MAX_SOURCES)
+        if (urls.isEmpty()) return false
+        for (it in dev.items) if (DeviceLink.validUrl(it.url)) savePlaylist(it.name, it.url, it.epg)
+        // savePlaylist пишет в SharedPreferences по очереди — только после всех записей меняем ревизию
+        prefs.edit().putString("selected_playlists", (urls + locals).joinToString("\n"))
+            .putString("pl", urls.first())
+            .putInt("devrev", dev.rev).apply()
+        return true
+    }
+
+    /** Периодическая тихая синхронизация: при запуске и раз в 5 минут. */
+    private val deviceSyncTick = object : Runnable {
+        override fun run() {
+            if (prefs.getString("devlinked", "")?.isEmpty() != false) return
+            Thread {
+                val changed = try { pullDevice() } catch (e: Exception) { false }
+                if (changed) ui.post {
+                    toast(L.t("Плейлисты обновлены с сайта"))
+                    closePanels()
+                    loadAll(false, announce = false)
+                }
+            }.start()
+            ui.postDelayed(this, DeviceLink.SYNC_MS)
+        }
+    }
+
+    /** «Добавить по коду»: окно с кодом и QR. Код нужен один раз — он привязывает ТВ к браузеру. */
+    private fun showCodeDialog() {
+        val code = DeviceLink.newCode()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(4), dp(2), dp(4), dp(4))
         }
-        // Шапка: логотип и название программы
         box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -3738,13 +3816,12 @@ class MainActivity : Activity() {
             })
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         box.addView(TextView(this).apply {
-            text = L.t("Плейлист по коду")
+            text = L.t("Привязать телевизор")
             textSize = 18f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // Код в акцентной «таблетке»
         box.addView(TextView(this).apply {
             text = code
             textSize = 42f
@@ -3761,13 +3838,12 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(6), dp(16), dp(8))
         }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
 
-        // QR на белой скруглённой карточке с акцентной рамкой (сканируется на тёмной теме)
         val qrSize = when {
             resources.displayMetrics.widthPixels >= dp(1600) -> 210
             resources.displayMetrics.widthPixels >= dp(1000) -> 190
             else -> 160
         }
-        Qr.bitmap(TransferCode.pageUrl(code), dp(qrSize))?.let { bmp ->
+        Qr.bitmap(DeviceLink.pageUrl(code), dp(qrSize))?.let { bmp ->
             box.addView(FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
@@ -3789,7 +3865,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         box.addView(TextView(this).apply {
-            text = TransferCode.PAGE
+            text = DeviceLink.PAGE
             textSize = 16f
             setTextColor(Theme.accent)
             gravity = Gravity.CENTER
@@ -3797,7 +3873,7 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         box.addView(TextView(this).apply {
-            text = L.t("Введите код и отправьте ссылку на плейлист.")
+            text = L.t("Введите код один раз — дальше плейлистами можно управлять на сайте.")
             textSize = 14f
             setTextColor(Theme.gray)
             gravity = Gravity.CENTER
@@ -3821,10 +3897,10 @@ class MainActivity : Activity() {
         }
         box.addView(status)
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
+        val already = prefs.getString("devlinked", "")?.isNotEmpty() == true
         showOverlayDialog("", scroll, 0, false,
+            *(if (already) arrayOf(L.t("Отключить от сайта") to { unlinkDevice() }) else emptyArray()),
             L.t("Отмена") to { closeAppDlg() })
-        // showOverlayDialog внутри вызывает closeAppDlg() -> stopCodePoll(), поэтому ссылки на
-        // таймер и статус ставим после создания окна, иначе они сразу обнулятся.
         codeStatus = status
         codeTimer = timer
         codePollCode = code
@@ -3833,15 +3909,14 @@ class MainActivity : Activity() {
         ui.postDelayed(codeTick, 0)
         Thread {
             try {
-                TransferCode.create(code)
+                DeviceLink.createPair(code)
+                // сразу публикуем текущие плейлисты, чтобы браузер увидел их после ввода кода
+                DeviceLink.saveDevice(deviceId(), prefs.getInt("devrev", 0), deviceName(), linkedItems())
                 ui.post {
                     if (codePollCode == code) {
-                        codeStatus?.text = L.t("Жду отправки кода…")
+                        codeStatus?.text = L.t("Жду привязки…")
                         ui.postDelayed(codePoll, 0)
-                    } else {
-                        // окно уже закрыли — временная ветка больше не нужна
-                        Thread { TransferCode.remove(code) }.start()
-                    }
+                    } else DeviceLink.removePair(code)
                 }
             } catch (e: Exception) {
                 val why = e.message ?: L.t("Не удалось создать код. Проверьте интернет.")
@@ -3855,70 +3930,62 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** Один шаг опроса Firebase: раз в 2 секунды, пока не истечёт срок или не придут плейлисты. */
+    /** Один шаг опроса: раз в 2 секунды ждём, пока браузер привяжется по коду. */
     private fun pollCode() {
         val code = codePollCode ?: return
         if (isFinishing || isDestroyed || !isCurrent() || appDlg == null) {
             stopCodePoll()
             return
         }
-        if (System.currentTimeMillis() - codePollStart > TransferCode.TTL_MS) {
+        if (System.currentTimeMillis() - codePollStart > DeviceLink.TTL_MS) {
             codeStatus?.text = L.t("Код истёк. Закройте окно и попробуйте снова.")
             stopCodePoll()
-            Thread { TransferCode.remove(code) }.start()
+            Thread { DeviceLink.removePair(code) }.start()
             return
         }
         Thread {
-            var state: TransferCode.State? = null
+            var state: DeviceLink.PairState? = null
             var why: String? = null
             try {
-                state = TransferCode.fetch(code)
+                state = DeviceLink.readPair(code)
             } catch (e: Exception) {
                 why = e.message
             }
             ui.post {
                 if (codePollCode != code) return@post
-                val st = state
                 when {
                     why != null -> codeStatus?.text = L.t("Нет связи с облаком. Проверяем ещё…")
-                    st is TransferCode.State.Ready -> {
+                    state is DeviceLink.PairState.Ready -> {
+                        val id = state.device
+                        prefs.edit().putString("devlinked", id).putInt("devrev", 0).apply()
                         stopCodePoll()
-                        onCodeReady(code, st.items)
+                        Thread { DeviceLink.removePair(code) }.start()
+                        closeAppDlg()
+                        ui.removeCallbacks(deviceSyncTick)
+                        ui.postDelayed(deviceSyncTick, 0)
+                        if (::tvLink.isInitialized) tvLink.text = L.t("Подключено к сайту — плейлистами можно управлять в браузере")
+                        toast(L.t("Телевизор привязан. Плейлистами можно управлять на сайте."))
                     }
-                    st is TransferCode.State.Missing -> {
+                    state is DeviceLink.PairState.Missing -> {
                         codeStatus?.text = L.t("Код не найден. Закройте окно и попробуйте снова.")
                         stopCodePoll()
                     }
-                    else -> codeStatus?.text = L.t("Жду отправки кода…")
+                    else -> codeStatus?.text = L.t("Жду привязки…")
                 }
-                // следующий шаг — только после ответа, чтобы запросы не наслаивались на медленной сети
                 if (codePollCode == code) ui.postDelayed(codePoll, 2000)
             }
         }.start()
     }
 
-    /** Телефон прислал плейлисты: добавляем новые, сохраняем имена и загружаем каналы. */
-    private fun onCodeReady(code: String, items: List<TransferCode.Item>) {
-        Thread { TransferCode.remove(code) }.start()
+    /** Отключить телевизор от сайта: плейлисты остаются, синхронизация выключается. */
+    private fun unlinkDevice() {
+        val id = prefs.getString("devlinked", "") ?: ""
+        if (id.isNotEmpty()) Thread { DeviceLink.removeDevice(id) }.start()
+        prefs.edit().remove("devlinked").remove("devrev").apply()
+        ui.removeCallbacks(deviceSyncTick)
         closeAppDlg()
-        val add = TransferCode.prepare(items, selectedList())
-        if (add.isEmpty()) {
-            toast(L.t("Плейлист уже добавлен"))
-            return
-        }
-        var added = 0
-        for (it in add) {
-            if (!addSource(it.url)) continue
-            savePlaylist(it.name.ifBlank { L.t("Плейлист по коду") }, it.url, "")
-            added++
-        }
-        if (added == 0) {
-            toast(L.t("Плейлист уже добавлен"))
-            return
-        }
-        toast(if (added == 1) L.t("Плейлист добавлен") else L.f("Плейлистов добавлено: {0}", added))
-        closePanels()
-        loadAll(false)
+        if (::tvLink.isInitialized) tvLink.text = L.t("Не подключено к сайту. «Добавить по коду» — один раз привязать телевизор.")
+        toast(L.t("Телевизор отключён от сайта"))
     }
 
     /** Останавливает опрос и отсчёт. Временную ветку удаляет вызывающий код. */

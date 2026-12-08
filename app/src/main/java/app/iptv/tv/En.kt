@@ -454,5 +454,20 @@ object En {
         "Облако отклонило код (код {0})" to "The cloud rejected the code (code {0})",
         "Данные с телефона повреждены" to "The data from the phone is corrupted",
         "Данные с телефона слишком большие" to "The data from the phone is too large",
+        // привязка устройства и синхронизация плейлистов с сайта
+        "Привязать телевизор" to "Connect this TV",
+        "Введите код один раз — дальше плейлистами можно управлять на сайте." to "Enter the code once — then manage playlists on the website.",
+        "Жду привязки…" to "Waiting for pairing…",
+        "Телевизор привязан. Плейлистами можно управлять на сайте." to "TV connected. You can manage playlists on the website.",
+        "Подключено к сайту — плейлистами можно управлять в браузере" to "Connected to the website — manage playlists in your browser",
+        "Не подключено к сайту. «Добавить по коду» — один раз привязать телевизор." to "Not connected. Use \"Add by code\" to connect this TV once.",
+        "Отключить от сайта" to "Disconnect website",
+        "Телевизор отключён от сайта" to "TV disconnected from the website",
+        "Плейлисты обновлены с сайта" to "Playlists updated from the website",
+        "Плейлисты с сервера повреждены" to "Playlists from the server are corrupted",
+        "Некорректный ID устройства" to "Invalid device ID",
+        "Данные с сервера слишком большие" to "Data from the server is too large",
+        "Noxis IPTV" to "Noxis IPTV",
+        "Android TV" to "Android TV",
     )
 }
