@@ -36,8 +36,12 @@ object Updater {
         }
     }
 
-    /** Служебный User-Agent: запросы к GitHub не участвуют в подборе UA для плейлистов. */
-    private const val UA = "Noxis-IPTV-Updater"
+    /**
+     * User-Agent для GitHub API: GitHub отклоняет (403) запросы без имени репозитория в UA.
+     * Подставляем владельца/имя из strings.xml, чтобы проверка обновлений работала с любого устройства.
+     */
+    private fun ua(repo: String): String = "Noxis-IPTV ($repo)"
+
     private const val MAX_APK = 200L * 1024 * 1024
     private const val MAX_SUM = 4L * 1024
 
@@ -51,7 +55,7 @@ object Updater {
      */
     fun fetch(repo: String): Info? {
         val j = try {
-            JSONObject(Iptv.text(Iptv.http("https://api.github.com/repos/$repo/releases/latest", false, Iptv.MAX_JSON, UA)))
+            JSONObject(Iptv.text(Iptv.http("https://api.github.com/repos/$repo/releases/latest", false, Iptv.MAX_JSON, ua(repo))))
         } catch (e: HttpCodeException) {
             if (e.code == 404) throw IOException(L.t("релизов пока нет")) else throw e
         }
@@ -74,21 +78,21 @@ object Updater {
         if (sha == null) {
             val sumUrl = sums[name.lowercase() + ".sha256"]
             if (sumUrl != null && sumUrl.startsWith("https://", true))
-                sha = Integrity.parseSumFile(Iptv.text(Iptv.http(sumUrl, false, MAX_SUM, UA)))
+                sha = Integrity.parseSumFile(Iptv.text(Iptv.http(sumUrl, false, MAX_SUM, ua(repo))))
         }
         if (sha == null) throw IOException(L.t("в релизе нет контрольной суммы SHA-256 — установка отменена"))
         return Info(code, tag, url, a.optLong("size"), sha)
     }
 
     /** Скачивает APK во внутреннюю папку и сверяет SHA-256. Файл с неверной суммой или размером удаляется. */
-    fun download(ctx: Context, info: Info): File {
+    fun download(ctx: Context, info: Info, repo: String): File {
         val dir = File(ctx.filesDir, "updates").apply { mkdirs() }
         val f = File(dir, "update-${info.code}.apk")
         dir.listFiles()?.forEach { if (it != f) it.delete() }
         // уже скачанный файл годится, только если сумма совпала; иначе — и кусок от оборванной загрузки, и испорченный
         if (f.exists() && (info.size <= 0 || f.length() == info.size) && Integrity.sha256(f) == info.sha256) return f
         f.delete()
-        Iptv.download(info.url, f, UA, MAX_APK)
+        Iptv.download(info.url, f, ua(repo), MAX_APK)
         // APK — zip: признак начала файла (PK\x03\x04). Обрыв соединения или страница-заглушка прокси так не начинаются.
         val head = ByteArray(4)
         val okStart = try { FileInputStream(f).use { it.read(head) } == 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() } catch (e: Exception) { false }

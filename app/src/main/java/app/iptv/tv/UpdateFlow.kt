@@ -161,7 +161,7 @@ class UpdateFlow(
         closeInstallDialog()
         Thread {
             try {
-                val f = Updater.download(a, info)
+                val f = Updater.download(a, info, a.getString(R.string.github_repo).trim())
                 a.runOnUiThread {
                     if (!alive()) return@runOnUiThread
                     val err = Updater.install(a, f)
