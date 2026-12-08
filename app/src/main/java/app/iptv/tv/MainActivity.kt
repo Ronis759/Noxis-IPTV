@@ -3814,6 +3814,8 @@ class MainActivity : Activity() {
         if (prefs.getString("devlinked", "")?.isEmpty() != false) return
         val id = deviceId()
         try {
+            // Если на сайте список другой — сначала забираем его, чтобы не затереть правки.
+            pullDevice()
             val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
             val items = linkedItems()
             DeviceLink.saveDevice(id, rev, deviceName(), items)
