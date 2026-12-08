@@ -3373,7 +3373,13 @@ class MainActivity : Activity() {
                     minHeight = dp(40); minimumHeight = dp(40)
                     setPadding(dp(14), dp(4), dp(14), dp(4))
                     gravity = Gravity.CENTER
-                    background = Glass.bg(Glass.overWhite(Theme.panel or 0xFF000000.toInt(), 0x14), radiusDp = 9f)
+                    setTextColor(Theme.SITE_ON_ACCENT)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(9).toFloat()
+                        setColor(Theme.SITE_ACCENT)
+                        setStroke(dp(1), Glass.overWhite(Theme.SITE_ACCENT, 0x55))
+                    }
                 }
             } else {
                 tvButton(label).apply { gravity = Gravity.CENTER }
@@ -3894,19 +3900,19 @@ class MainActivity : Activity() {
                 text = "NOXIS CLOUD"
                 textSize = 11f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(Theme.accent)
+                setTextColor(Theme.SITE_ACCENT)
                 letterSpacing = 0.14f
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(TextView(this@MainActivity).apply {
                 text = if (linked) L.t("Привязан") else L.t("Не привязан")
                 textSize = 12f
-                setTextColor(if (linked) Theme.accent else Theme.sub)
+                setTextColor(if (linked) Theme.SITE_ACCENT else Theme.sub)
                 setPadding(dp(10), dp(2), dp(10), dp(3))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(20).toFloat()
                     setColor(Glass.overWhite(Theme.card, 0x2A))
-                    setStroke(dp(1), if (linked) Theme.accent else Theme.cardStroke)
+                    setStroke(dp(1), if (linked) Theme.SITE_ACCENT else Theme.cardStroke)
                 }
             })
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
@@ -3935,7 +3941,7 @@ class MainActivity : Activity() {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
                 setColor(Glass.overWhite(Theme.card, 0x22))
-                setStroke(dp(1), Theme.accent)
+                setStroke(dp(1), Theme.SITE_ACCENT)
             }
         }
         codeBox.addView(LinearLayout(this).apply {
@@ -3950,7 +3956,7 @@ class MainActivity : Activity() {
                 text = L.f("Код действует: {0}:{1}", 10, "00")
                 textSize = 12f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(Theme.accent)
+                setTextColor(Theme.SITE_ACCENT)
             }
             codeTimer = timer
             addView(timer)
@@ -3959,7 +3965,7 @@ class MainActivity : Activity() {
             text = code
             textSize = 30f
             setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-            setTextColor(Theme.accent)
+            setTextColor(Theme.SITE_ACCENT)
             letterSpacing = 0.16f
             gravity = Gravity.CENTER
             setPadding(0, dp(2), 0, dp(2))

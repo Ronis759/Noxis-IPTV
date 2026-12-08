@@ -6,6 +6,10 @@ package app.iptv.tv
  * Без зависимостей от Android.
  */
 object Theme {
+    /** Жёлтый акцент сайта — используется в карточке привязки, не зависит от темы приложения. */
+    const val SITE_ACCENT = 0xFFFFCC33.toInt()
+    const val SITE_ON_ACCENT = 0xFF241A00.toInt()
+
     /** Цвета заданы как 0xRRGGBB. [panel] — подложка списков и плашек, [deep] — фон настроек, [onAccent] — текст на акцентном фоне. */
     class Scheme(
         val id: String, val name: String,
