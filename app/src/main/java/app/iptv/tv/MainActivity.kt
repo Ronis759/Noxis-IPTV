@@ -4231,8 +4231,42 @@ class MainActivity : Activity() {
 
     /** «Добавить по коду»: компактное окно в стиле карточки «Связь с телевизором» на сайте. */
     private fun showCodeDialog() {
-        val code = DeviceLink.newCode()
         val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
+        if (linked) {
+            // Уже привязано: код вводить не нужно — показываем состояние и кнопку отключения.
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            box.addView(TextView(this).apply {
+                text = deviceName()
+                textSize = 22f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            box.addView(TextView(this).apply {
+                text = L.t("Подключено к сайту")
+                textSize = 15f; setTextColor(Theme.LINK_OK)
+                setPadding(0, dp(2), 0, dp(10))
+            })
+            box.addView(TextView(this).apply {
+                text = L.t("Код вводить не нужно — плейлистами можно управлять в браузере.")
+                textSize = 13f; setTextColor(Theme.sub)
+                setPadding(0, 0, 0, dp(8))
+            })
+            box.addView(TextView(this).apply {
+                text = "https://ronis759.github.io/Noxis-IPTV-WEB"
+                textSize = 16f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Theme.SITE_ACCENT)
+                setPadding(dp(2), dp(6), dp(2), dp(4))
+                linksClickable = true
+            })
+            showOverlayDialog(L.t("Связь с сайтом"), box, 0, false, 500, true,
+                L.t("Отключить от сайта") to { unlinkDevice() },
+                L.t("Закрыть") to { closeAppDlg() })
+            return
+        }
+        val code = DeviceLink.newCode()
         val deviceKey = deviceId()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

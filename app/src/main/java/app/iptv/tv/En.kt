@@ -496,6 +496,8 @@ object En {
         "Связь с телевизором" to "TV connection",
         "Связь с сайтом" to "Website connection",
         "Подключено к сайту" to "Connected to website",
+        "Код вводить не нужно — плейлистами можно управлять в браузере." to "No need to enter a code — manage playlists in the browser.",
+        "Отключить от сайта" to "Disconnect from website",
         "Свяжите ваше устройство с сайтом" to "Connect your device to the website",
         "Привязан" to "Connected",
         "Не привязан" to "Not connected",
