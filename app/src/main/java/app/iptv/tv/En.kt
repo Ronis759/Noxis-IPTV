@@ -479,5 +479,9 @@ object En {
         "Создать новый ключ? Старые браузеры потеряют доступ, плейлисты останутся на телевизоре." to "Create a new key? Old browsers will lose access; playlists stay on the TV.",
         "Создать новый ключ" to "Create new key",
         "Ключ устройства изменён. Старые браузеры отключены." to "Device key changed. Old browsers are disconnected.",
+        "Плейлистами можно управлять на сайте. Отвязка — внизу окна." to "Manage playlists on the website. Disconnect is at the bottom.",
+        "Введите код на сайте — и управляйте плейлистами из браузера." to "Enter the code on the website to manage playlists from your browser.",
+        "На телевизоре пока нет плейлистов" to "No playlists on the TV yet",
+        "На телевизоре уже установлено плейлистов: {0}" to "Playlists already on the TV: {0}",
     )
 }

@@ -155,6 +155,8 @@ class MainActivity : Activity() {
     private var codePollStart = 0L
     private var codeStatus: TextView? = null
     private var codeTimer: TextView? = null
+    /** Крупный код в окне привязки: после привязки меняется на «Привязан». */
+    private var boxCode: TextView? = null
     /** Имя устройства обновляем в облаке один раз за запуск. */
     @Volatile private var nameSynced = false
     /** Обратный отсчёт срока действия кода (раз в секунду). */
@@ -3860,7 +3862,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** «Добавить по коду»: компактное окно с кодом и QR в стиле карточки на сайте. */
+    /** «Добавить по коду»: компактное окно в стиле карточки «Связь с телевизором» на сайте. */
     private fun showCodeDialog() {
         val code = DeviceLink.newCode()
         val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
@@ -3870,24 +3872,22 @@ class MainActivity : Activity() {
             setPadding(dp(2), 0, dp(2), 0)
         }
 
-        // Шапка: логотип и состояние привязки — как в карточке «Связь с телевизором» на сайте.
+        // Шапка: «Noxis Cloud» и плашка состояния — как на сайте.
         box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(logoView(44, 20))
             addView(TextView(this@MainActivity).apply {
-                text = "NOXIS IPTV"
-                textSize = 15f
+                text = "NOXIS CLOUD"
+                textSize = 11f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(Theme.accent)
-                letterSpacing = 0.06f
-                setPadding(dp(6), 0, 0, 0)
+                letterSpacing = 0.14f
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(TextView(this@MainActivity).apply {
                 text = if (linked) L.t("Привязан") else L.t("Не привязан")
                 textSize = 12f
                 setTextColor(if (linked) Theme.accent else Theme.sub)
-                setPadding(dp(10), dp(3), dp(10), dp(4))
+                setPadding(dp(10), dp(2), dp(10), dp(3))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(20).toFloat()
@@ -3895,131 +3895,146 @@ class MainActivity : Activity() {
                     setStroke(dp(1), if (linked) Theme.accent else Theme.cardStroke)
                 }
             })
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
+        // Название: при привязке — имя устройства, до неё — документ. На сайте это заголовок карточки.
         box.addView(TextView(this).apply {
-            text = L.t("Связь с телевизором")
-            textSize = 21f
+            text = if (linked) deviceName() else L.t("Связь с телевизором")
+            textSize = 22f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(-1, -2))
+        box.addView(TextView(this).apply {
+            text = if (linked) L.t("Плейлистами можно управлять на сайте. Отвязка — внизу окна.")
+            else L.t("Введите код на сайте — и управляйте плейлистами из браузера.")
+            textSize = 13f
+            setTextColor(Theme.sub)
+            setPadding(0, dp(2), 0, dp(10))
+        }, LinearLayout.LayoutParams(-1, -2))
 
-        // Слева QR, справа код и короткая инструкция — так окно ниже и не уходит за экран.
-        val right = LinearLayout(this).apply {
+        // Код: подпись, крупный код и срок действия в одной строке — как плашка плейлиста на сайте.
+        val codeBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, 0, 0)
-        }
-        right.addView(TextView(this).apply {
-            text = L.t("Код с телевизора")
-            textSize = 12f
-            setTextColor(Theme.gray)
-        })
-        right.addView(TextView(this).apply {
-            text = code
-            textSize = 32f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Theme.accent)
-            letterSpacing = 0.16f
-            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(9))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(12).toFloat()
                 setColor(Glass.overWhite(Theme.card, 0x22))
                 setStroke(dp(1), Theme.accent)
             }
-            setPadding(dp(8), dp(4), dp(8), dp(6))
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(8) })
-        right.addView(TextView(this).apply {
-            text = L.t("Откройте на телефоне или компьютере")
-            textSize = 13f
-            setTextColor(Theme.sub)
-        })
-        right.addView(TextView(this).apply {
-            text = DeviceLink.PAGE
-            textSize = 13f
-            setTextColor(Theme.accent)
-            setTextIsSelectable(true)
-            setPadding(0, dp(2), 0, dp(4))
-        })
-        val timer = TextView(this).apply {
-            text = L.f("Код действует: {0}:{1}", 10, "00")
-            textSize = 13f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Theme.accent)
         }
-        right.addView(timer)
+        codeBox.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = L.t("Код с телевизора")
+                textSize = 12f
+                setTextColor(Theme.gray)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            val timer = TextView(this@MainActivity).apply {
+                text = L.f("Код действует: {0}:{1}", 10, "00")
+                textSize = 12f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Theme.accent)
+            }
+            codeTimer = timer
+            addView(timer)
+        }, LinearLayout.LayoutParams(-1, -2))
+        boxCode = TextView(this).apply {
+            text = code
+            textSize = 30f
+            setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            setTextColor(Theme.accent)
+            letterSpacing = 0.16f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        codeBox.addView(boxCode, LinearLayout.LayoutParams(-1, -2))
+        box.addView(codeBox, LinearLayout.LayoutParams(-1, -2))
+
+        // Что установлено на телевизоре — при привязке сайт это же покажет до подтверждения.
+        val items = linkedItems()
+        box.addView(TextView(this).apply {
+            text = if (items.isEmpty()) L.t("На телевизоре пока нет плейлистов")
+            else L.f("На телевизоре уже установлено плейлистов: {0}", items.size)
+            textSize = 12f
+            setTextColor(Theme.gray)
+            setPadding(dp(2), dp(10), 0, dp(4))
+        }, LinearLayout.LayoutParams(-1, -2))
+        items.take(3).forEach { item ->
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(9).toFloat()
+                    setColor(Glass.overWhite(Theme.card, 0x18))
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = item.name.ifBlank { Iptv.hostOf(item.url) }
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(TextView(this@MainActivity).apply {
+                    text = Iptv.hostOf(item.url)
+                    textSize = 11f
+                    setTextColor(Theme.gray)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(dp(8), 0, 0, 0)
+                })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        }
+
+        // Ключ устройства: по нему вход с любого браузера без нового кода.
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Glass.overWhite(Theme.card, 0x14))
+                setStroke(dp(1), Theme.cardStroke)
+            }
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = L.t("Ключ устройства").uppercase()
+                    textSize = 10f
+                    setTextColor(Theme.gray)
+                    letterSpacing = 0.12f
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = DeviceLink.groupKey(deviceKey)
+                    textSize = 15f
+                    setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+                    setTextColor(Theme.accent)
+                    letterSpacing = 0.06f
+                    setTextIsSelectable(true)
+                })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+
         val status = TextView(this).apply {
             text = L.t("Создаю код…")
             textSize = 12f
             setTextColor(Theme.sub)
-            setPadding(0, dp(4), 0, 0)
+            setPadding(dp(2), dp(8), 0, 0)
         }
-        right.addView(status)
-
-        // Ключ устройства: по нему можно войти с любого браузера без нового кода.
-        right.addView(TextView(this).apply {
-            text = L.t("Ключ устройства")
-            textSize = 11f
-            setTextColor(Theme.gray)
-            letterSpacing = 0.12f
-            setPadding(0, dp(8), 0, dp(1))
-        })
-        right.addView(TextView(this).apply {
-            text = DeviceLink.groupKey(deviceKey)
-            textSize = 16f
-            setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-            setTextColor(Theme.accent)
-            letterSpacing = 0.08f
-            setTextIsSelectable(true)
-        })
-        right.addView(TextView(this).apply {
-            text = L.t("Ключ даёт доступ к плейлистам. Никому его не показывайте.")
-            textSize = 11f
-            setTextColor(Theme.sub)
-            setPadding(0, dp(1), 0, 0)
-        })
-
-        val qrSize = when {
-            resources.displayMetrics.widthPixels >= dp(1600) -> 170
-            resources.displayMetrics.widthPixels >= dp(1000) -> 160
-            else -> 140
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-        }
-        Qr.bitmap(DeviceLink.pageUrl(code), dp(qrSize))?.let { bmp ->
-            row.addView(FrameLayout(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(10).toFloat()
-                    setColor(Color.WHITE)
-                    setStroke(dp(2), Theme.accent)
-                }
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                addView(ImageView(this@MainActivity).apply {
-                    setImageBitmap(bmp)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                })
-            }, LinearLayout.LayoutParams(dp(qrSize + 12), dp(qrSize + 12)))
-        }
-        row.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
-        box.addView(row, LinearLayout.LayoutParams(-1, -2))
-
-        box.addView(TextView(this).apply {
-            text = L.t("Введите код один раз — дальше плейлистами можно управлять на сайте.")
-            textSize = 13f
-            setTextColor(Theme.gray)
-            setPadding(0, dp(8), 0, 0)
-        }, LinearLayout.LayoutParams(-1, -2))
+        box.addView(status, LinearLayout.LayoutParams(-1, -2))
 
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        showOverlayDialog("", scroll, 290, false, 620,
+        showOverlayDialog("", scroll, 290, false, 560,
             *(if (linked) arrayOf(L.t("Отключить от сайта") to { unlinkDevice() }) else emptyArray()),
             L.t("Сменить ключ") to { askRotateKey() },
             L.t("Закрыть") to { closeAppDlg() })
         codeStatus = status
-        codeTimer = timer
         codePollCode = code
         codePollStart = System.currentTimeMillis()
         ui.removeCallbacks(codeTick)
