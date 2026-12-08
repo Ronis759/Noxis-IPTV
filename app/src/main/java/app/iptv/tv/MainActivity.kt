@@ -3328,11 +3328,13 @@ class MainActivity : Activity() {
      */
     private fun showOverlayDialog(title: String, content: View, contentHdp: Int = 0, focusContent: Boolean = false,
                                   vararg buttons: Pair<String, () -> Unit>) =
-        showOverlayDialog(title, content, contentHdp, focusContent, 520, *buttons)
+        showOverlayDialog(title, content, contentHdp, focusContent, 520, false, *buttons)
 
-    /** Та же карточка, но с заданной шириной ([cardWdp] в dp) — например, для таблицы ссылок. */
+    /** Та же карточка, но с заданной шириной ([cardWdp] в dp) — например, для таблицы ссылок.
+     *  [siteStyle] — оформление «как на сайте»: тёмный фиолетовый градиент и компактные кнопки. */
     private fun showOverlayDialog(title: String, content: View, contentHdp: Int, focusContent: Boolean,
-                                  cardWdp: Int, vararg buttons: Pair<String, () -> Unit>) {
+                                  cardWdp: Int, siteStyle: Boolean = false,
+                                  vararg buttons: Pair<String, () -> Unit>) {
         closeAppDlg()
         // Высота содержимого ограничена экраном: заголовок, отступы и кнопки внизу тоже занимают место.
         // Без ограничения на невысоких экранах нижние кнопки сплющиваются или уходят за край.
@@ -3344,7 +3346,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(16), dp(24), dp(16))
-            background = Glass.bg(Theme.deep, radiusDp = 14f)
+            background = if (siteStyle) Glass.siteCard(Theme.panel or 0xFF000000.toInt()) else Glass.bg(Theme.deep, radiusDp = 14f)
             if (title.isNotEmpty()) addView(TextView(this@MainActivity).apply {
                 text = title; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
@@ -3364,11 +3366,23 @@ class MainActivity : Activity() {
         collect(content, nav)
         var firstBtn: Button? = null
         for ((label, act) in buttons) {
-            val b = tvButton(label).apply {
-                gravity = Gravity.CENTER
-                setOnClickListener { act() }
+            val b = if (siteStyle) {
+                // Компактная кнопка в стиле сайта: по ширине текста, не на всю карточку.
+                tvButton(label).apply {
+                    textSize = 14f
+                    minHeight = dp(40); minimumHeight = dp(40)
+                    setPadding(dp(14), dp(4), dp(14), dp(4))
+                    gravity = Gravity.CENTER
+                    background = Glass.bg(Glass.overWhite(Theme.panel or 0xFF000000.toInt(), 0x14), radiusDp = 9f)
+                }
+            } else {
+                tvButton(label).apply { gravity = Gravity.CENTER }
             }
-            card.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            b.setOnClickListener { act() }
+            card.addView(b, if (siteStyle)
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10); gravity = Gravity.CENTER_HORIZONTAL }
+            else
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             nav.add(b)
             dlgBtns.add(b)
             if (firstBtn == null) firstBtn = b
@@ -3907,8 +3921,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(-1, -2))
         box.addView(TextView(this).apply {
-            text = if (linked) L.t("Плейлистами можно управлять на сайте. Отвязка — внизу окна.")
-            else L.t("Введите код на сайте — и управляйте плейлистами из браузера.")
+            text = L.t("Проверьте, что это ваш телевизор, и привяжите его к этому браузеру.")
             textSize = 13f
             setTextColor(Theme.sub)
             setPadding(0, dp(2), 0, dp(10))
@@ -3954,72 +3967,13 @@ class MainActivity : Activity() {
         codeBox.addView(boxCode, LinearLayout.LayoutParams(-1, -2))
         box.addView(codeBox, LinearLayout.LayoutParams(-1, -2))
 
-        // Что установлено на телевизоре — при привязке сайт это же покажет до подтверждения.
-        val items = linkedItems()
+        // Небольшая подсказка под кодом — как подвал карточки на сайте.
         box.addView(TextView(this).apply {
-            text = if (items.isEmpty()) L.t("На телевизоре пока нет плейлистов")
-            else L.f("На телевизоре уже установлено плейлистов: {0}", items.size)
+            text = L.t("Введите код на сайте один раз — дальше плейлистами можно управлять в браузере.")
             textSize = 12f
             setTextColor(Theme.gray)
-            setPadding(dp(2), dp(10), 0, dp(4))
+            setPadding(dp(2), dp(10), 0, dp(2))
         }, LinearLayout.LayoutParams(-1, -2))
-        items.take(3).forEach { item ->
-            box.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(9).toFloat()
-                    setColor(Glass.overWhite(Theme.card, 0x18))
-                }
-                addView(TextView(this@MainActivity).apply {
-                    text = item.name.ifBlank { Iptv.hostOf(item.url) }
-                    textSize = 13f
-                    setTextColor(Color.WHITE)
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(TextView(this@MainActivity).apply {
-                    text = Iptv.hostOf(item.url)
-                    textSize = 11f
-                    setTextColor(Theme.gray)
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    setPadding(dp(8), 0, 0, 0)
-                })
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        }
-
-        // Ключ устройства: по нему вход с любого браузера без нового кода.
-        box.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
-                setColor(Glass.overWhite(Theme.card, 0x14))
-                setStroke(dp(1), Theme.cardStroke)
-            }
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = L.t("Ключ устройства").uppercase()
-                    textSize = 10f
-                    setTextColor(Theme.gray)
-                    letterSpacing = 0.12f
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = DeviceLink.groupKey(deviceKey)
-                    textSize = 15f
-                    setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-                    setTextColor(Theme.accent)
-                    letterSpacing = 0.06f
-                    setTextIsSelectable(true)
-                })
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
         val status = TextView(this).apply {
             text = L.t("Создаю код…")
@@ -4030,9 +3984,7 @@ class MainActivity : Activity() {
         box.addView(status, LinearLayout.LayoutParams(-1, -2))
 
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        showOverlayDialog("", scroll, 290, false, 560,
-            *(if (linked) arrayOf(L.t("Отключить от сайта") to { unlinkDevice() }) else emptyArray()),
-            L.t("Сменить ключ") to { askRotateKey() },
+        showOverlayDialog("", scroll, 0, false, 500, true,
             L.t("Закрыть") to { closeAppDlg() })
         codeStatus = status
         codePollCode = code
@@ -4114,44 +4066,6 @@ class MainActivity : Activity() {
                 if (codePollCode == code) ui.postDelayed(codePoll, 2000)
             }
         }.start()
-    }
-
-    /** Спросить перед сменой ключа: старые браузеры потеряют доступ. */
-    private fun askRotateKey() {
-        val text = TextView(this).apply {
-            text = L.t("Создать новый ключ? Старые браузеры потеряют доступ, плейлисты останутся на телевизоре.")
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            setLineSpacing(0f, 1.15f)
-        }
-        showOverlayDialog(L.t("Сменить ключ"), text, 0, false,
-            L.t("Создать новый ключ") to { rotateKey() },
-            L.t("Отмена") to { closeAppDlg(); showCodeDialog() })
-    }
-
-    /** Новый ключ: публикуем плейлисты под новым ID, старую ветку удаляем. */
-    private fun rotateKey() {
-        val old = deviceId()
-        val fresh = DeviceLink.newId()
-        val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
-        val ed = prefs.edit().putString("devid", fresh).putInt("devrev", 0)
-        if (linked) ed.putString("devlinked", fresh) else ed.remove("devlinked")
-        ed.apply()
-
-        Thread {
-            try {
-                val rev = nextDeviceRev(fresh, 0)
-                DeviceLink.saveDevice(fresh, rev, deviceName(), linkedItems())
-                prefs.edit().putInt("devrev", rev).apply()
-            } catch (e: Exception) {
-                // нет связи — новый код опубликует список при следующем открытии окна
-            }
-            if (old.isNotEmpty() && old != fresh) DeviceLink.removeDevice(old)
-        }.start()
-
-        closeAppDlg()
-        showCodeDialog()
-        toast(L.t("Ключ устройства изменён. Старые браузеры отключены."))
     }
 
     /** Отключить телевизор от сайта: плейлисты остаются, синхронизация выключается. */

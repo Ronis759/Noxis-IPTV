@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -54,6 +55,23 @@ object Glass {
             addState(intArrayOf(android.R.attr.state_focused), hot)
             addState(intArrayOf(android.R.attr.state_pressed), hot)
             addState(intArrayOf(), base)
+        }
+    }
+
+    /** Заливка карточки в стиле сайта: тёмный сине-фиолетовый градиент сверху вниз. */
+    fun siteCard(fill: Int, radiusDp: Float = 20f): Drawable {
+        val top = overWhite(fill, 0x16)
+        val mid = Color.rgb(
+            (Color.red(fill) * 0.5f + 32).toInt().coerceIn(0, 255),
+            (Color.green(fill) * 0.5f + 28).toInt().coerceIn(0, 255),
+            (Color.blue(fill) * 0.5f + 46).toInt().coerceIn(0, 255)
+        ) or 0xFF000000.toInt()
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            colors = intArrayOf(top, mid, fill)
+            setStroke(Math.max(1, (radiusDp / 14f).toInt()), RIM)
         }
     }
 
