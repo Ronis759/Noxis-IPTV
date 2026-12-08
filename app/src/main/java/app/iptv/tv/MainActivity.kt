@@ -5109,17 +5109,23 @@ class MainActivity : Activity() {
         if (msg.isNotEmpty()) toast(msg)
         val plKey = Integer.toHexString((prefs.getString("pl", "") ?: "").hashCode())
         val lk = prefs.getString("lastk_$plKey", prefs.getString("lastk", "")) ?: ""
-        val first = ch.firstOrNull { lk.isNotEmpty() && it.okey == lk } ?: ch.getOrElse(prefs.getInt("last", 0)) { ch[0] }
+        // Пустой список (последний плейлист удалён) — канала нет, ничего не запускаем.
+        val first = if (ch.isEmpty()) null
+        else ch.firstOrNull { lk.isNotEmpty() && it.okey == lk } ?: ch.getOrElse(prefs.getInt("last", 0)) { ch[0] }
         val playing = cur
         when {
+            ch.isEmpty() -> {
+                cur = null; arch = null
+                if (::player.isInitialized) player.playWhenReady = false
+            }
             // тот же канал уже в эфире — просто обновляем строки списка
             quiet && playing != null && ch.any { it === playing } -> Unit
             // канал сохранился по ключу, но объект новый: переносим воспроизведение на него, не перезапуская поток
             quiet && playing != null -> {
                 val same = ch.firstOrNull { it.okey == playing.okey }
-                if (same != null) cur = same else if (started) playChan(first) else cur = first
+                if (same != null) cur = same else if (started && first != null) playChan(first) else cur = first
             }
-            started -> playChan(first)
+            started && first != null -> playChan(first)
             // приложение свёрнуто — не запускаем звук в фоне, onStart сам включит выбранный канал
             else -> { cur = first; arch = null }
         }
