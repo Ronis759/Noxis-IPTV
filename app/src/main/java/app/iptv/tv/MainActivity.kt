@@ -4494,6 +4494,8 @@ class MainActivity : Activity() {
         val lines = old.split("\n").filter { it.isNotEmpty() && it.split("\t").getOrNull(1) != pl }.toMutableList()
         lines.add(listOf(name, pl, epg).joinToString("\t").replace("\n", " "))
         prefs.edit().putString("saved_playlists", lines.joinToString("\n")).apply()
+        // Любое изменение списка плейлистов сразу отправляется на сайт.
+        pushDeviceAsync()
     }
 
     private fun savedPlaylists(): List<Server> =
