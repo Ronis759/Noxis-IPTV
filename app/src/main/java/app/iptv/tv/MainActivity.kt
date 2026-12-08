@@ -148,7 +148,9 @@ class MainActivity : Activity() {
     private lateinit var tvSrv: Button
     private lateinit var btOpenPlaylist: Button
     private lateinit var btAddPlaylist: Button
-    private lateinit var btLinkSite: Button
+    private lateinit var btLinkSite: LinearLayout
+    private var linkIcon: ImageView? = null
+    private var linkLabel: TextView? = null
     /** Код передачи с телефона: пока не null — опрашиваем Firebase. */
     @Volatile private var codePollCode: String? = null
     private var codePollStart = 0L
@@ -1002,6 +1004,47 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
     }
 
+    /**
+     * Кнопка в стиле [tvButton], но с иконкой справа. Возвращает LinearLayout (фокусируемый),
+     * текст и ImageView доступны через теги "text" и "icon".
+     */
+    private fun tvButtonWithIcon(t: String, iconRes: Int): LinearLayout {
+        val b = tvButton("")
+        val text = TextView(this).apply {
+            text = t; textSize = 16f; isAllCaps = false
+            setTextColor(ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(focusInk(), focusInk(), Color.WHITE)))
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        val ic = ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(Theme.sub, android.graphics.PorterDuff.Mode.SRC_IN)
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { leftMargin = dp(10) }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true; isClickable = true
+            stateListAnimator = null
+            minimumHeight = dp(52)
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            background = b.background
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            addView(text); addView(ic)
+        }
+    }
+
+    /** Обновить надпись и иконку кнопки привязки по текущему состоянию. */
+    private fun updateLinkButton() {
+        if (!::btLinkSite.isInitialized) return
+        val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
+        linkLabel?.text = if (linked) L.t("Подключено к сайту") else L.t("Привязать устройство к сайту")
+        linkIcon?.setImageResource(if (linked) R.drawable.ic_link_on else R.drawable.ic_link_off)
+        linkIcon?.setColorFilter(if (linked) Theme.LINK_OK else Theme.sub, android.graphics.PorterDuff.Mode.SRC_IN)
+    }
+
     /** Левая панель: тонкая полоса значков и справа — группы (свёрнуты) и список каналов. */
     private fun buildChPanel() {
         val w = resources.displayMetrics.widthPixels
@@ -1376,9 +1419,12 @@ class MainActivity : Activity() {
             setOnClickListener { showAddPlaylistDialog() }
         }
         // Третья кнопка: привязка телевизора к сайту (бывшая «Добавить по коду»).
-        btLinkSite = small(tvButton(L.t("Привязать устройство к сайту"))).apply {
+        btLinkSite = tvButtonWithIcon(L.t("Привязать устройство к сайту"), R.drawable.ic_link_off).apply {
             setOnClickListener { showCodeDialog() }
         }
+        linkIcon = btLinkSite.getChildAt(1) as ImageView
+        linkLabel = btLinkSite.getChildAt(0) as TextView
+        updateLinkButton()
         // яркая кнопка: сразу подключает открытый плейлист публичных каналов
         btOpenPlaylist = small(tvButton(L.t("Добавить открытый плейлист"))).apply {
             textSize = 17f
@@ -2458,6 +2504,7 @@ class MainActivity : Activity() {
         tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
             L.t("Подключено к сайту — плейлистами можно управлять в браузере")
         else L.t("Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать устройство.")
+        updateLinkButton()
         btType.text = typeLabel()
         btSort.text = L.f("Порядок каналов: {0}", L.t(sortNames[sortMode].orEmpty()))
         btStart.text = startLabel()
@@ -4373,6 +4420,7 @@ class MainActivity : Activity() {
                         ui.removeCallbacks(deviceSyncTick)
                         ui.postDelayed(deviceSyncTick, 0)
                         if (::tvLink.isInitialized) tvLink.text = L.t("Подключено к сайту — плейлистами можно управлять в браузере")
+                        updateLinkButton()
                         toast(L.t("Телевизор привязан. Плейлистами можно управлять на сайте."))
                     }
                     state is DeviceLink.PairState.Missing -> {
@@ -4395,6 +4443,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(deviceSyncTick)
         closeAppDlg()
         if (::tvLink.isInitialized) tvLink.text = L.t("Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать устройство.")
+        updateLinkButton()
         toast(L.t("Телевизор отключён от сайта"))
     }
 

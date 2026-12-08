@@ -495,6 +495,7 @@ object En {
         "Привязать телевизор" to "Connect this TV",
         "Связь с телевизором" to "TV connection",
         "Связь с сайтом" to "Website connection",
+        "Подключено к сайту" to "Connected to website",
         "Свяжите ваше устройство с сайтом" to "Connect your device to the website",
         "Привязан" to "Connected",
         "Не привязан" to "Not connected",

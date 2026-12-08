@@ -9,6 +9,8 @@ object Theme {
     /** Жёлтый акцент сайта — используется в карточке привязки, не зависит от темы приложения. */
     const val SITE_ACCENT = 0xFFFFCC33.toInt()
     const val SITE_ON_ACCENT = 0xFF241A00.toInt()
+    /** Зелёный «есть соединение» для значков привязки к сайту. */
+    const val LINK_OK = 0xFF2ECC71.toInt()
 
     /** Цвета заданы как 0xRRGGBB. [panel] — подложка списков и плашек, [deep] — фон настроек, [onAccent] — текст на акцентном фоне. */
     class Scheme(
