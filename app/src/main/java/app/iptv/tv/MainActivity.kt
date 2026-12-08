@@ -3824,7 +3824,7 @@ class MainActivity : Activity() {
         if (prefs.getString("devlinked", "")?.isEmpty() != false) return false
         val dev = DeviceLink.readDevice(deviceId()) ?: return false
         val localRev = prefs.getInt("devrev", 0)
-        if (dev.rev <= localRev) return false
+        if (dev.rev == localRev) return false
 
         val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
         // Порядок и имена — как на сайте; локальные файлы остаются на телевизоре.
@@ -4052,11 +4052,9 @@ class MainActivity : Activity() {
                         // Ключ и привязка — один ID: сайт и телевизор смотрят в одну ветку.
                         prefs.edit().putString("devid", id).putString("devlinked", id).apply()
                         stopCodePoll()
-                        Thread {
-                            DeviceLink.removePair(code)
-                            // Публикуем список под ID, который выбрал браузер (нужно и старым версиям сайта).
-                            try { pushDevice() } catch (e: Exception) { }
-                        }.start()
+                        Thread { DeviceLink.removePair(code) }.start()
+                        // Список с телевизора уже опубликован при создании кода. Не перезаписываем
+                        // его здесь: пользователь мог изменить плейлисты в браузере за время ввода кода.
                         closeAppDlg()
                         ui.removeCallbacks(deviceSyncTick)
                         ui.postDelayed(deviceSyncTick, 0)
