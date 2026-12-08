@@ -501,7 +501,7 @@ object En {
         "Жду привязки…" to "Waiting for pairing…",
         "Телевизор привязан. Плейлистами можно управлять на сайте." to "TV connected. You can manage playlists on the website.",
         "Подключено к сайту — плейлистами можно управлять в браузере" to "Connected to the website — manage playlists in your browser",
-        "Не подключено к сайту. «Добавить по коду» — один раз привязать телевизор." to "Not connected. Use \"Add by code\" to connect this TV once.",
+        "Не подключено к сайту. «Привязать устройство к сайту» — один раз привязать телевизор." to "Not connected. Use \"Link device to website\" to connect this TV once.",
         "Отключить от сайта" to "Disconnect website",
         "Телевизор отключён от сайта" to "TV disconnected from the website",
         "Плейлисты обновлены с сайта" to "Playlists updated from the website",
