@@ -145,11 +145,10 @@ class MainActivity : Activity() {
     private lateinit var btEpgProfile: Button
     private lateinit var btEpgReset: Button
 
-    private lateinit var tvSrv: TextView
+    private lateinit var tvSrv: Button
     private lateinit var btOpenPlaylist: Button
     private lateinit var btAddPlaylist: Button
     private lateinit var btLinkSite: Button
-    private lateinit var btManager: Button
     /** Код передачи с телефона: пока не null — опрашиваем Firebase. */
     @Volatile private var codePollCode: String? = null
     private var codePollStart = 0L
@@ -1364,9 +1363,10 @@ class MainActivity : Activity() {
         etTz = field(L.t("0, 3, 5.5 или 5:30")).apply { inputType = InputType.TYPE_CLASS_TEXT }
 
         // ----- Источник -----
-        tvSrv = TextView(this).apply {
-            textSize = 18f; setTextColor(Color.WHITE); setPadding(dp(2), 0, 0, dp(2))
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        tvSrv = small(tvButton("")).apply {
+            textSize = 16f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener { showPlaylistsDialog() }
         }
         // Вторая кнопка: одна форма — ссылка, файл с устройства и программа передач.
         btAddPlaylist = small(tvButton(L.t("Добавить плейлист"))).apply {
@@ -1375,10 +1375,6 @@ class MainActivity : Activity() {
         // Третья кнопка: привязка телевизора к сайту (бывшая «Добавить по коду»).
         btLinkSite = small(tvButton(L.t("Привязать устройство к сайту"))).apply {
             setOnClickListener { showCodeDialog() }
-        }
-        // Четвёртая кнопка: менеджер всех добавленных плейлистов.
-        btManager = small(tvButton(L.t("Менеджер плейлистов"))).apply {
-            setOnClickListener { showPlaylistManager() }
         }
         // яркая кнопка: сразу подключает открытый плейлист публичных каналов
         btOpenPlaylist = small(tvButton(L.t("Добавить открытый плейлист"))).apply {
@@ -1688,7 +1684,6 @@ class MainActivity : Activity() {
             addView(btOpenPlaylist)
             addView(btAddPlaylist)
             addView(btLinkSite)
-            addView(btManager)
             addView(tvLink)
         }
         // Tab 1: Телепрограмма (перенесено из Источников)
@@ -3413,17 +3408,12 @@ class MainActivity : Activity() {
         )
     }
 
-    /** Менеджер плейлистов: порядок (↑/↓), открытие, переименование и удаление с подтверждением. */
-    private fun showPlaylistManager(focusIdx: Int = -1) {
+    /** Подменю «Текущий источник»: кнопки-плейлисты, обычный ОК — подробности, долгий ОК — сортировка. */
+    private fun showPlaylistsDialog(focusIdx: Int = -1) {
         plOrder = allPlaylists().map { it.pl }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            isFocusable = false
-            // Без fillViewport: он центрирует короткий список по вертикали и строки «пропадают».
-            addView(box)
-        }
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
         var rows = listOf<Server>()
-        // Кнопки строк, чтобы после перерисовки вернуть фокус на ту же позицию (2 кнопки на строку).
         val rowButtons = ArrayList<Button>()
 
         fun render(sel: Int) {
@@ -3438,114 +3428,124 @@ class MainActivity : Activity() {
                 appDlgNavRebuild?.invoke()
                 return
             }
-            // Шапка таблицы: № | Название | Ссылка на плейлист | (кнопки).
-            box.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(4), dp(2), dp(4), dp(6))
-                gravity = Gravity.CENTER_VERTICAL
-                fun head(t: String, w: Int, weight: Float) = TextView(this@MainActivity).apply {
-                    text = t; textSize = 11f; setTextColor(Theme.gray)
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                    layoutParams = LinearLayout.LayoutParams(w, -2, weight)
-                }
-                addView(head(L.t("№"), dp(28), 0f))
-                addView(head(L.t("Название"), dp(90), 0.7f))
-                addView(head(L.t("Ссылка на плейлист"), dp(120), 1.3f))
-                addView(View(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(160), -2)
-                })
-            })
             rows.forEachIndexed { i, srv ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(-1, dp(52))
-                }
-                // № | Название (или «—») | Ссылка | кнопки.
-                val num = TextView(this).apply {
-                    text = (i + 1).toString(); textSize = 13f; setTextColor(Theme.gray)
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(28), -2)
-                }
-                val name = TextView(this).apply {
-                    text = srv.name.ifBlank { "—" }
-                    textSize = 13f; setTextColor(if (srv.name.isBlank()) Theme.gray else Color.WHITE)
+                val b = tvButton(srv.name.ifBlank { srv.pl }).apply {
+                    textSize = 15f
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 0.7f)
-                }
-                val url = TextView(this).apply {
-                    text = srv.pl; textSize = 11f; setTextColor(Theme.gray)
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1.3f).apply { leftMargin = dp(6) }
-                }
-                fun mini(t: String): Button = tvButton(t).apply {
-                    textSize = 12f; minWidth = dp(76); minimumWidth = dp(76)
-                    minHeight = dp(40); minimumHeight = dp(40)
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    // tvButton задаёт MATCH_PARENT — здесь нужна только ширина по тексту.
-                    layoutParams = LinearLayout.LayoutParams(-2, dp(40)).apply { leftMargin = dp(4) }
-                }
-                val edit = mini(L.t("Изменить")); val del = mini(L.t("Удалить"))
-                rowButtons.add(edit); rowButtons.add(del)
-                edit.setOnClickListener {
-                    val et = EditText(this@MainActivity).apply {
-                        setText(srv.name); hint = L.t("Название"); setSingleLine(); minHeight = dp(44)
-                        isFocusable = true; isClickable = true
-                        setOnClickListener { showKeyboard(it) }
+                    tag = i
+                    setOnClickListener { showPlaylistInfo(srv, i) }
+                    setOnLongClickListener {
+                        showSortDialog(srv, i)
+                        true
                     }
-                    showOverlayDialog(L.t("Переименовать плейлист"), et, 0, false, 520, false,
-                        L.t("Сохранить") to {
-                            savePlaylist(et.text.toString().trim(), srv.pl, srv.epg)
-                            // Вложенное окно закрыло менеджер — открываем его заново на той же строке.
-                            showPlaylistManager(i)
-                        },
-                        L.t("Отмена") to { showPlaylistManager(i) }
-                    )
                 }
-                del.setOnClickListener {
-                    android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
-                        .setTitle(L.t("Удалить плейлист?"))
-                        .setMessage(L.f("«{0}» будет удалён из списка.", srv.name.ifBlank { sourceName(srv.pl) }))
-                        .setPositiveButton(L.t("Удалить")) { _, _ ->
-                            val cur = selectedList().filter { it != srv.pl }
-                            val ed = prefs.edit()
-                            ed.putString("selected_playlists", cur.joinToString("\n"))
-                            ed.putString("pl", cur.joinToString("\n"))
-                            plOrder = plOrder.filter { it != srv.pl }
-                            ed.putString("plorder", plOrder.joinToString("\n"))
-                            val kept = savedPlaylists().filter { it.pl != srv.pl }
-                            ed.putString("saved_playlists", kept.joinToString("\n") {
-                                listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
-                            })
-                            ed.apply()
-                            etPl.setText(cur.joinToString("\n"))
-                            render((i - 1).coerceAtLeast(0))
-                        }
-                        .setNegativeButton(L.t("Отмена"), null)
-                        .show()
-                }
-                row.addView(num); row.addView(name); row.addView(url)
-                row.addView(edit); row.addView(del)
-                box.addView(row)
+                rowButtons.add(b)
+                box.addView(b)
             }
-            // Важно: содержимое окна перерисовано — пересобрать обход пультом, иначе фокус теряется.
             appDlgNavRebuild?.invoke()
-            rowButtons.getOrNull(sel * 2)?.post {
-                if (appDlg != null) rowButtons.getOrNull(sel * 2)?.requestFocus()
+            rowButtons.getOrNull(sel.coerceAtMost(rowButtons.size - 1))?.post {
+                if (appDlg != null) rowButtons.getOrNull(sel.coerceAtMost(rowButtons.size - 1))?.requestFocus()
             }
         }
 
         render(focusIdx.coerceAtLeast(0))
-        // Явная высота списка: без неё ScrollView схлопывается, а кнопки занимают весь экран.
         val dm = resources.displayMetrics
         val screenDp = dm.heightPixels / dm.density
-        val listDp = (screenDp * 0.58).toInt().coerceIn(160, 460)
-        showOverlayDialog(L.t("Менеджер плейлистов"), scroll, listDp, true, 720, false,
+        val listDp = (screenDp * 0.6).toInt().coerceIn(180, 520)
+        showOverlayDialog(L.t("Плейлисты"), scroll, listDp, true, 640, false,
             L.t("Закрыть") to {
                 prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
                 closeAppDlg()
             }
+        )
+    }
+
+    /** Долгий ОК: переместить плейлист вверх/вниз. */
+    private fun showSortDialog(srv: Server, idx: Int) {
+        showOverlayDialog(L.t("Порядок плейлиста"), TextView(this).apply {
+            text = srv.name.ifBlank { srv.pl }
+            textSize = 15f; setTextColor(Color.WHITE); setPadding(dp(4), dp(8), dp(4), dp(4))
+        }, 0, false, 520, false,
+            L.t("Переместить вверх") to {
+                if (idx > 0) {
+                    plOrder = plOrder.toMutableList().apply {
+                        val j = indexOf(srv.pl)
+                        if (j > 0) { val t = this[j - 1]; this[j - 1] = this[j]; this[j] = t }
+                    }
+                    prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
+                }
+                showPlaylistsDialog((idx - 1).coerceAtLeast(0))
+            },
+            L.t("Переместить вниз") to {
+                val n = allPlaylists().size
+                if (idx < n - 1) {
+                    plOrder = plOrder.toMutableList().apply {
+                        val j = indexOf(srv.pl)
+                        if (j in 0 until size - 1) { val t = this[j + 1]; this[j + 1] = this[j]; this[j] = t }
+                    }
+                    prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
+                }
+                showPlaylistsDialog((idx + 1).coerceAtMost(n - 1))
+            },
+            L.t("Назад") to { showPlaylistsDialog(idx) }
+        )
+    }
+
+    /** Подробности плейлиста: открыть, переименовать, удалить. */
+    private fun showPlaylistInfo(srv: Server, idx: Int) {
+        val cur = selectedList()
+        val isCurrent = srv.pl in cur
+        val info = TextView(this).apply {
+            text = L.f("Название: {0}\nСсылка: {1}\nПрограмма: {2}\nТекущий: {3}",
+                srv.name.ifBlank { "—" }, srv.pl,
+                srv.epg.ifBlank { L.t("из плейлиста") },
+                if (isCurrent) L.t("да") else L.t("нет"))
+            textSize = 14f; setTextColor(Color.WHITE)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+        showOverlayDialog(L.t("Плейлист"), info, 0, false, 640, false,
+            L.t("Открыть") to {
+                if (addSource(srv.pl)) { toast(L.t("Плейлист открыт")); closePanels(); loadAll(false) }
+                else showPlaylistsDialog(idx)
+            },
+            L.t("Изменить") to {
+                val et = EditText(this@MainActivity).apply {
+                    setText(srv.name); hint = L.t("Название"); setSingleLine(); minHeight = dp(44)
+                    isFocusable = true; isClickable = true
+                    setOnClickListener { showKeyboard(it) }
+                }
+                showOverlayDialog(L.t("Переименовать плейлист"), et, 0, false, 520, false,
+                    L.t("Сохранить") to {
+                        savePlaylist(et.text.toString().trim(), srv.pl, srv.epg)
+                        showPlaylistsDialog(idx)
+                    },
+                    L.t("Отмена") to { showPlaylistsDialog(idx) }
+                )
+            },
+            L.t("Удалить") to {
+                android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
+                    .setTitle(L.t("Удалить плейлист?"))
+                    .setMessage(L.f("«{0}» будет удалён из списка.", srv.name.ifBlank { srv.pl }))
+                    .setPositiveButton(L.t("Удалить")) { _, _ ->
+                        val keys = selectedList().filter { it != srv.pl }
+                        val ed = prefs.edit()
+                        ed.putString("selected_playlists", keys.joinToString("\n"))
+                        ed.putString("pl", keys.joinToString("\n"))
+                        plOrder = plOrder.filter { it != srv.pl }
+                        ed.putString("plorder", plOrder.joinToString("\n"))
+                        val kept = savedPlaylists().filter { it.pl != srv.pl }
+                        ed.putString("saved_playlists", kept.joinToString("\n") {
+                            listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
+                        })
+                        ed.apply()
+                        etPl.setText(keys.joinToString("\n"))
+                        showPlaylistsDialog(idx.coerceAtMost(kept.size - 1).coerceAtLeast(0))
+                    }
+                    .setNegativeButton(L.t("Отмена"), null)
+                    .show()
+            },
+            L.t("Назад") to { showPlaylistsDialog(idx) }
         )
     }
 
