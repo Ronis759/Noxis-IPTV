@@ -3815,8 +3815,11 @@ class MainActivity : Activity() {
         val id = deviceId()
         try {
             val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
-            DeviceLink.saveDevice(id, rev, deviceName(), linkedItems())
-            prefs.edit().putInt("devrev", rev).apply()
+            val items = linkedItems()
+            DeviceLink.saveDevice(id, rev, deviceName(), items)
+            prefs.edit().putInt("devrev", rev)
+                .putString("devsig", items.joinToString("\n") { it.name + "\t" + it.url + "\t" + it.epg })
+                .apply()
         } catch (e: Exception) {
             // нет связи — в следующий раз отправим этот же список с тем же номером
         }
@@ -3829,11 +3832,15 @@ class MainActivity : Activity() {
     }
 
     /** Забрать плейлисты с сайта; true — список изменился. Вызывать из фонового потока. */
-    private fun pullDevice(): Boolean {
+    private fun pullDevice(force: Boolean = false): Boolean {
         if (prefs.getString("devlinked", "")?.isEmpty() != false) return false
         val dev = DeviceLink.readDevice(deviceId()) ?: return false
         val localRev = prefs.getInt("devrev", 0)
-        if (dev.rev == localRev) return false
+        // Сравниваем не только ревизию, но и само содержимое: сайт и телевизор могли записать
+        // одинаковый rev с разными списками — тогда правки с сайта раньше терялись.
+        val remoteSignature = dev.items.joinToString("\n") { it.name + "\t" + it.url + "\t" + it.epg }
+        val localSignature = prefs.getString("devsig", "") ?: ""
+        if (!force && dev.rev == localRev && remoteSignature == localSignature) return false
 
         val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
         // Порядок и имена — как на сайте; локальные файлы остаются на телевизоре.
@@ -3864,6 +3871,7 @@ class MainActivity : Activity() {
             .putString("selected_playlists", selected.joinToString("\n"))
             .putString("pl", selected.joinToString("\n"))
             .putString("srvn", srvn.joinToString(", "))
+            .putString("devsig", remoteSignature)
             .putInt("devrev", dev.rev)
         if (siteEpg != null) ed.putString("epg", siteEpg)
         ed.apply()
@@ -4011,8 +4019,11 @@ class MainActivity : Activity() {
                 DeviceLink.createPair(code, deviceKey)
                 // сразу публикуем текущие плейлисты, чтобы браузер увидел их после ввода кода
                 val rev = nextDeviceRev(deviceKey, prefs.getInt("devrev", 0))
-                DeviceLink.saveDevice(deviceKey, rev, deviceName(), linkedItems())
-                prefs.edit().putInt("devrev", rev).apply()
+                val items = linkedItems()
+                DeviceLink.saveDevice(deviceKey, rev, deviceName(), items)
+                prefs.edit().putInt("devrev", rev)
+                    .putString("devsig", items.joinToString("\n") { it.name + "\t" + it.url + "\t" + it.epg })
+                    .apply()
                 ui.post {
                     if (codePollCode == code) {
                         codeStatus?.text = L.t("Жду привязки…")
