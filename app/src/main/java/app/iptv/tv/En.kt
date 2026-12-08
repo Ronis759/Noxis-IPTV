@@ -437,6 +437,7 @@ object En {
         "Ссылки на плейлисты (до 10)" to "Playlist links (up to 10)",
         "Ссылки на плейлисты (до 10 шт)" to "Playlist links (up to 10)",
         "Название" to "Name",
+        "№" to "#",
         "Есть несохранённые ссылки. Сохранить?" to "You have unsaved links. Save them?",
         "Не сохранять" to "Discard",
         "Ссылка должна начинаться с http:// или https://" to "The link must start with http:// or https://",

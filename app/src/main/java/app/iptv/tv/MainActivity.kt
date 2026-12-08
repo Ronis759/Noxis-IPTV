@@ -3438,6 +3438,23 @@ class MainActivity : Activity() {
                 appDlgNavRebuild?.invoke()
                 return
             }
+            // Шапка таблицы: № | Название | Ссылка на плейлист | (кнопки).
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(4), dp(2), dp(4), dp(6))
+                gravity = Gravity.CENTER_VERTICAL
+                fun head(t: String, w: Int, weight: Float) = TextView(this@MainActivity).apply {
+                    text = t; textSize = 11f; setTextColor(Theme.gray)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(w, -2, weight)
+                }
+                addView(head(L.t("№"), dp(28), 0f))
+                addView(head(L.t("Название"), dp(90), 0.7f))
+                addView(head(L.t("Ссылка на плейлист"), dp(120), 1.3f))
+                addView(View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(160), -2)
+                })
+            })
             rows.forEachIndexed { i, srv ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -3445,21 +3462,23 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(-1, dp(52))
                 }
-                // Название и под ним ссылка — слева; справа две компактные кнопки.
-                val info = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                // № | Название (или «—») | Ссылка | кнопки.
+                val num = TextView(this).apply {
+                    text = (i + 1).toString(); textSize = 13f; setTextColor(Theme.gray)
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(28), -2)
                 }
-                info.addView(TextView(this).apply {
-                    text = srv.name.ifBlank { sourceName(srv.pl) }
-                    textSize = 14f; setTextColor(Color.WHITE); maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                info.addView(TextView(this).apply {
-                    text = srv.pl
-                    textSize = 11f; setTextColor(Theme.gray); maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.MIDDLE
-                })
+                val name = TextView(this).apply {
+                    text = srv.name.ifBlank { "—" }
+                    textSize = 13f; setTextColor(if (srv.name.isBlank()) Theme.gray else Color.WHITE)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 0.7f)
+                }
+                val url = TextView(this).apply {
+                    text = srv.pl; textSize = 11f; setTextColor(Theme.gray)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1.3f).apply { leftMargin = dp(6) }
+                }
                 fun mini(t: String): Button = tvButton(t).apply {
                     textSize = 12f; minWidth = dp(76); minimumWidth = dp(76)
                     minHeight = dp(40); minimumHeight = dp(40)
@@ -3476,7 +3495,7 @@ class MainActivity : Activity() {
                     }
                     showOverlayDialog(L.t("Переименовать плейлист"), et, 0, false, 520, false,
                         L.t("Сохранить") to {
-                            savePlaylist(et.text.toString().trim().ifBlank { sourceName(srv.pl) }, srv.pl, srv.epg)
+                            savePlaylist(et.text.toString().trim(), srv.pl, srv.epg)
                             // Вложенное окно закрыло менеджер — открываем его заново на той же строке.
                             showPlaylistManager(i)
                         },
@@ -3505,7 +3524,7 @@ class MainActivity : Activity() {
                         .setNegativeButton(L.t("Отмена"), null)
                         .show()
                 }
-                row.addView(info)
+                row.addView(num); row.addView(name); row.addView(url)
                 row.addView(edit); row.addView(del)
                 box.addView(row)
             }
@@ -4342,7 +4361,8 @@ class MainActivity : Activity() {
             val ed = prefs.edit()
             val lines = saved.map { listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ") }.toMutableList()
             extra.forEach { key ->
-                val n = customName(key) ?: sourceName(key)
+                // Если своего имени нет — оставляем пустым: в таблице будет «—», а не адрес сервера.
+                val n = customName(key) ?: ""
                 lines.add(listOf(n, key, "").joinToString("\t").replace("\n", " "))
                 saved.add(Server(n, key, ""))
             }
