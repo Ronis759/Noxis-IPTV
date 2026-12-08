@@ -1379,6 +1379,7 @@ class MainActivity : Activity() {
                     refreshEpgStat()
                     val tzv = Tz.parse(etTz.text.toString())
                     prefs.edit().putString("epg", etEpg.text.toString().trim()).putInt("tzm", tzv).apply()
+                    pushDeviceAsync()
                     val cs = chans; val g = loadGen
                     Thread { loadEpgNow(cs, plEpgUrl, true, tzv, g) }.start()
                 }
@@ -2612,6 +2613,7 @@ class MainActivity : Activity() {
         val ed = prefs.edit()
         if (newPl != oldPl) ed.remove("srvn")   // адрес изменили вручную — имя сервера уже не то
         ed.putString("pl", newPl).putString("epg", newEpg).putInt("tzm", newTz).apply()
+        if (newEpg != oldEpg) pushDeviceAsync()
         if (newPl.isNotEmpty() && (newPl != oldPl || forcePlaylist || chans.isEmpty())) { loadAll(false, announce = newPl != oldPl || forcePlaylist); return 2 }
         if (chans.isNotEmpty() && (newEpg != oldEpg || newTz != oldTz)) {
             toast(L.t("Загрузка программы передач…"))
@@ -3735,21 +3737,37 @@ class MainActivity : Activity() {
         return id
     }
 
-    /** Текущие плейлисты для облака: только ссылки, локальные файлы остаются на телевизоре. */
-    private fun linkedItems(): List<DeviceLink.Item> =
-        savedPlaylists().filter { DeviceLink.validUrl(it.pl) }.take(DeviceLink.MAX_ITEMS)
-            .map { DeviceLink.Item(it.name, it.pl, it.epg) }
+    /**
+     * Текущие плейлисты для облака: только ссылки, локальные файлы остаются на телевизоре.
+     * Имя берём через [sourceName], чтобы на сайт попадало и своё имя плейлиста.
+     */
+    private fun linkedItems(): List<DeviceLink.Item> {
+        // В приложении адрес программы общий (Настройки → Телепрограмма), на сайте — у плейлиста.
+        val globalEpg = (prefs.getString("epg", "") ?: "").trim()
+        return savedPlaylists().filter { DeviceLink.validUrl(it.pl) }.distinctBy { it.pl }
+            .take(DeviceLink.MAX_ITEMS)
+            .map { DeviceLink.Item(sourceName(it.pl), it.pl, it.epg.ifBlank { globalEpg }) }
+    }
 
     /** Имя телевизора в списке устройств сайта. */
     private fun deviceName(): String = L.t("Noxis IPTV") + " · " +
         (android.os.Build.MODEL ?: L.t("Android TV")).take(DeviceLink.NAME_MAX / 2)
 
+    /**
+     * Следующая ревизия для отправки: больше и локальной, и серверной.
+     * Иначе телевизор может записать меньший rev и сайт/ТВ перестанут замечать изменения.
+     */
+    private fun nextDeviceRev(id: String, localRev: Int): Int {
+        val remoteRev = try { DeviceLink.readDevice(id)?.rev ?: 0 } catch (e: Exception) { 0 }
+        return (maxOf(localRev, remoteRev) + 1).coerceAtMost(Int.MAX_VALUE - 1)
+    }
+
     /** Публикует плейлисты с телевизора. Вызывать из фонового потока. */
     private fun pushDevice() {
         if (prefs.getString("devlinked", "")?.isEmpty() != false) return
         val id = deviceId()
-        val rev = (prefs.getInt("devrev", 0) + 1).coerceAtMost(Int.MAX_VALUE - 1)
         try {
+            val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
             DeviceLink.saveDevice(id, rev, deviceName(), linkedItems())
             prefs.edit().putInt("devrev", rev).apply()
         } catch (e: Exception) {
@@ -3769,14 +3787,39 @@ class MainActivity : Activity() {
         val dev = DeviceLink.readDevice(deviceId()) ?: return false
         val localRev = prefs.getInt("devrev", 0)
         if (dev.rev <= localRev) return false
-        val locals = selectedList().filter { it == "local" || it.startsWith("local:") }
-        val urls = dev.items.map { it.url }.filter { DeviceLink.validUrl(it) }.distinct().take(MAX_SOURCES)
-        if (urls.isEmpty()) return false
-        for (it in dev.items) if (DeviceLink.validUrl(it.url)) savePlaylist(it.name, it.url, it.epg)
-        // savePlaylist пишет в SharedPreferences по очереди — только после всех записей меняем ревизию
-        prefs.edit().putString("selected_playlists", (urls + locals).joinToString("\n"))
-            .putString("pl", urls.first())
-            .putInt("devrev", dev.rev).apply()
+
+        val localKeys = selectedList().filter { it == "local" || it.startsWith("local:") }
+        // Порядок и имена — как на сайте; локальные файлы остаются на телевизоре.
+        val siteItems = dev.items
+            .filter { DeviceLink.validUrl(it.url) }
+            .distinctBy { it.url }
+            .take((MAX_SOURCES - localKeys.size).coerceAtLeast(0))
+        val siteNames = siteItems.map { it.name.ifBlank { Iptv.hostOf(it.url) } }
+        val localItems = savedPlaylists().filter { it.pl in localKeys }
+        val merged = siteItems.mapIndexed { i, it -> Server(siteNames[i], it.url, it.epg) } + localItems
+
+        val saved = merged.joinToString("\n") {
+            listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
+        }
+        val selected = siteItems.map { it.url } + localKeys
+        val names = siteItems.mapIndexedNotNull { i, it ->
+            siteNames[i].trim().replace("\t", " ").replace("\n", " ")
+                .takeIf { n -> n.isNotEmpty() }?.let { n -> it.url + "\t" + n.take(DeviceLink.NAME_MAX) }
+        } + (prefs.getString("plnames", "") ?: "").split("\n")
+            .filter { it.isNotEmpty() && it.substringBefore("\t") in localKeys }
+        val srvn = siteNames + localKeys.map { sourceName(it) }
+        // В приложении адрес программы один, поэтому берём первый непустой адрес из списка сайта.
+        val siteEpg = siteItems.map { it.epg.trim() }.firstOrNull { it.isNotEmpty() }
+
+        val ed = prefs.edit()
+            .putString("saved_playlists", saved)
+            .putString("plnames", names.joinToString("\n"))
+            .putString("selected_playlists", selected.joinToString("\n"))
+            .putString("pl", selected.joinToString("\n"))
+            .putString("srvn", srvn.joinToString(", "))
+            .putInt("devrev", dev.rev)
+        if (siteEpg != null) ed.putString("epg", siteEpg)
+        ed.apply()
         return true
     }
 
@@ -3796,111 +3839,139 @@ class MainActivity : Activity() {
         }
     }
 
-    /** «Добавить по коду»: окно с кодом и QR. Код нужен один раз — он привязывает ТВ к браузеру. */
+    /** «Добавить по коду»: компактное окно с кодом и QR в стиле карточки на сайте. */
     private fun showCodeDialog() {
         val code = DeviceLink.newCode()
+        val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), dp(2), dp(4), dp(4))
+            setPadding(dp(2), 0, dp(2), 0)
         }
+
+        // Шапка: логотип и состояние привязки — как в карточке «Связь с телевизором» на сайте.
         box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            addView(logoView(56, 26))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(logoView(44, 20))
             addView(TextView(this@MainActivity).apply {
                 text = "NOXIS IPTV"
-                textSize = 20f
+                textSize = 15f
+                setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(Theme.accent)
-                setPadding(dp(8), 0, 0, 0)
+                letterSpacing = 0.06f
+                setPadding(dp(6), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = if (linked) L.t("Привязан") else L.t("Не привязан")
+                textSize = 12f
+                setTextColor(if (linked) Theme.accent else Theme.sub)
+                setPadding(dp(10), dp(3), dp(10), dp(4))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(20).toFloat()
+                    setColor(Glass.overWhite(Theme.card, 0x2A))
+                    setStroke(dp(1), if (linked) Theme.accent else Theme.cardStroke)
+                }
             })
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        box.addView(TextView(this).apply {
-            text = L.t("Привязать телевизор")
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         box.addView(TextView(this).apply {
+            text = L.t("Связь с телевизором")
+            textSize = 21f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        // Слева QR, справа код и короткая инструкция — так окно ниже и не уходит за экран.
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        right.addView(TextView(this).apply {
+            text = L.t("Код с телевизора")
+            textSize = 12f
+            setTextColor(Theme.gray)
+        })
+        right.addView(TextView(this).apply {
             text = code
-            textSize = 42f
+            textSize = 32f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Theme.accent)
+            letterSpacing = 0.16f
             gravity = Gravity.CENTER
-            letterSpacing = 0.2f
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(10).toFloat()
                 setColor(Glass.overWhite(Theme.card, 0x22))
                 setStroke(dp(1), Theme.accent)
             }
-            setPadding(dp(16), dp(6), dp(16), dp(8))
-        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+            setPadding(dp(8), dp(4), dp(8), dp(6))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(8) })
+        right.addView(TextView(this).apply {
+            text = L.t("Откройте на телефоне или компьютере")
+            textSize = 13f
+            setTextColor(Theme.sub)
+        })
+        right.addView(TextView(this).apply {
+            text = DeviceLink.PAGE
+            textSize = 13f
+            setTextColor(Theme.accent)
+            setTextIsSelectable(true)
+            setPadding(0, dp(2), 0, dp(4))
+        })
+        val timer = TextView(this).apply {
+            text = L.f("Код действует: {0}:{1}", 10, "00")
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Theme.accent)
+        }
+        right.addView(timer)
+        val status = TextView(this).apply {
+            text = L.t("Создаю код…")
+            textSize = 12f
+            setTextColor(Theme.sub)
+            setPadding(0, dp(4), 0, 0)
+        }
+        right.addView(status)
 
         val qrSize = when {
-            resources.displayMetrics.widthPixels >= dp(1600) -> 210
-            resources.displayMetrics.widthPixels >= dp(1000) -> 190
-            else -> 160
+            resources.displayMetrics.widthPixels >= dp(1600) -> 170
+            resources.displayMetrics.widthPixels >= dp(1000) -> 160
+            else -> 140
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
         }
         Qr.bitmap(DeviceLink.pageUrl(code), dp(qrSize))?.let { bmp ->
-            box.addView(FrameLayout(this).apply {
+            row.addView(FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(10).toFloat()
                     setColor(Color.WHITE)
                     setStroke(dp(2), Theme.accent)
                 }
-                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setPadding(dp(6), dp(6), dp(6), dp(6))
                 addView(ImageView(this@MainActivity).apply {
                     setImageBitmap(bmp)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 })
-            }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+            }, LinearLayout.LayoutParams(dp(qrSize + 12), dp(qrSize + 12)))
         }
-        box.addView(TextView(this).apply {
-            text = L.t("Откройте на телефоне или компьютере")
-            textSize = 15f
-            setTextColor(Theme.sub)
-            gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
-        box.addView(TextView(this).apply {
-            text = DeviceLink.PAGE
-            textSize = 16f
-            setTextColor(Theme.accent)
-            gravity = Gravity.CENTER
-            setTextIsSelectable(true)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        row.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(row, LinearLayout.LayoutParams(-1, -2))
+
         box.addView(TextView(this).apply {
             text = L.t("Введите код один раз — дальше плейлистами можно управлять на сайте.")
-            textSize = 14f
+            textSize = 13f
             setTextColor(Theme.gray)
-            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
         }, LinearLayout.LayoutParams(-1, -2))
 
-        val timer = TextView(this).apply {
-            text = L.f("Код действует: {0}:{1}", 10, "00")
-            textSize = 15f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Theme.accent)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(2))
-        }
-        box.addView(timer)
-        val status = TextView(this).apply {
-            text = L.t("Создаю код…")
-            textSize = 14f
-            setTextColor(Theme.sub)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(2), 0, dp(2))
-        }
-        box.addView(status)
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
-        val already = prefs.getString("devlinked", "")?.isNotEmpty() == true
-        showOverlayDialog("", scroll, 0, false,
-            *(if (already) arrayOf(L.t("Отключить от сайта") to { unlinkDevice() }) else emptyArray()),
-            L.t("Отмена") to { closeAppDlg() })
+        showOverlayDialog("", scroll, 290, false, 620,
+            *(if (linked) arrayOf(L.t("Отключить от сайта") to { unlinkDevice() }) else emptyArray()),
+            L.t("Закрыть") to { closeAppDlg() })
         codeStatus = status
         codeTimer = timer
         codePollCode = code
@@ -3911,7 +3982,10 @@ class MainActivity : Activity() {
             try {
                 DeviceLink.createPair(code)
                 // сразу публикуем текущие плейлисты, чтобы браузер увидел их после ввода кода
-                DeviceLink.saveDevice(deviceId(), prefs.getInt("devrev", 0), deviceName(), linkedItems())
+                val id = deviceId()
+                val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
+                DeviceLink.saveDevice(id, rev, deviceName(), linkedItems())
+                prefs.edit().putInt("devrev", rev).apply()
                 ui.post {
                     if (codePollCode == code) {
                         codeStatus?.text = L.t("Жду привязки…")
@@ -3957,7 +4031,8 @@ class MainActivity : Activity() {
                     why != null -> codeStatus?.text = L.t("Нет связи с облаком. Проверяем ещё…")
                     state is DeviceLink.PairState.Ready -> {
                         val id = state.device
-                        prefs.edit().putString("devlinked", id).putInt("devrev", 0).apply()
+                        // devrev не сбрасываем: плейлисты уже опубликованы при создании кода
+                        prefs.edit().putString("devlinked", id).apply()
                         stopCodePoll()
                         Thread { DeviceLink.removePair(code) }.start()
                         closeAppDlg()
@@ -4037,6 +4112,7 @@ class MainActivity : Activity() {
         if (::grpList.isInitialized) ad(grpList).set(groupRows())
         refreshTitle()
         toast(L.f("Плейлист переименован: {0}", n))
+        pushDeviceAsync()
         if (::grpList.isInitialized && grpList.visibility == View.VISIBLE) grpList.requestFocus()
     }
 

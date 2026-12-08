@@ -456,6 +456,10 @@ object En {
         "Данные с телефона слишком большие" to "The data from the phone is too large",
         // привязка устройства и синхронизация плейлистов с сайта
         "Привязать телевизор" to "Connect this TV",
+        "Связь с телевизором" to "TV connection",
+        "Привязан" to "Connected",
+        "Не привязан" to "Not connected",
+        "Код с телевизора" to "Code from the TV",
         "Введите код один раз — дальше плейлистами можно управлять на сайте." to "Enter the code once — then manage playlists on the website.",
         "Жду привязки…" to "Waiting for pairing…",
         "Телевизор привязан. Плейлистами можно управлять на сайте." to "TV connected. You can manage playlists on the website.",
