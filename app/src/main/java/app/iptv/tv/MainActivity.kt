@@ -4356,9 +4356,13 @@ class MainActivity : Activity() {
     private fun allPlaylists(): List<Server> {
         val saved = savedPlaylists().toMutableList()
         val known = saved.map { it.pl }.toHashSet()
-        val extra = selectedList().distinct().filter { it.isNotEmpty() && it !in known }
+        // Плейлисты, реально загруженные на ТВ: даже если настройки пусты, каналы помнят свой источник.
+        val loaded = (chans.map { it.src } + sources.map { it.key })
+            .filter { it.isNotEmpty() && it != "local" && !it.startsWith("local:") }
+        // Плюс всё из pl / selected_playlists (в том числе введённое вручную).
+        val keys = (selectedList() + loaded).distinct().filter { it.isNotEmpty() }
+        val extra = keys.filter { it !in known }
         if (extra.isNotEmpty()) {
-            val ed = prefs.edit()
             val lines = saved.map { listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ") }.toMutableList()
             extra.forEach { key ->
                 // Если своего имени нет — оставляем пустым: в таблице будет «—», а не адрес сервера.
@@ -4366,7 +4370,12 @@ class MainActivity : Activity() {
                 lines.add(listOf(n, key, "").joinToString("\t").replace("\n", " "))
                 saved.add(Server(n, key, ""))
             }
-            ed.putString("saved_playlists", lines.joinToString("\n")).apply()
+            // Сохраняем найденное, чтобы плейлисты не терялись и уходили на сайт.
+            prefs.edit()
+                .putString("saved_playlists", lines.joinToString("\n"))
+                .putString("selected_playlists", keys.joinToString("\n"))
+                .putString("pl", keys.joinToString("\n"))
+                .apply()
         }
         return saved
     }
