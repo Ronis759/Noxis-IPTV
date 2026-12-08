@@ -1405,12 +1405,21 @@ class MainActivity : Activity() {
                 } catch (e: Exception) { toast(L.t("Не удалось сбросить кэш")) }
             }
         }
+        // Тип архива по умолчанию: кнопка живой во вкладке «Телепрограмма», под «Режимом загрузки»
+        btType = small(tvButton("")).apply {
+            setOnClickListener {
+                showChoice(L.t("Тип архива по умолчанию"), types.map { L.t(typeNames[it].orEmpty()) }, types.indexOf(ctype)) {
+                    ctype = types[it]; prefs.edit().putString("ct", ctype).apply(); text = typeLabel()
+                }
+            }
+        }
         // «Программа передач (если нет в плейлисте)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
         val epgBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(label(L.t("Ссылка XMLTV"))); addView(etEpg)
             addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
             addView(btEpgProfile)
+            addView(btType)
             addView(btEpg)
             addView(btEpgReset)
             addView(tvStat)
@@ -1419,23 +1428,19 @@ class MainActivity : Activity() {
         // Явный порядок фокуса пультом внутри вкладки «Телепрограмма»:
         // иначе стандартный focusSearch перескакивает field() с шести полей.
         etEpg.id = View.generateViewId(); etTz.id = View.generateViewId()
-        btEpgProfile.id = View.generateViewId(); btEpg.id = View.generateViewId(); btEpgReset.id = View.generateViewId()
+        btEpgProfile.id = View.generateViewId(); btType.id = View.generateViewId()
+        btEpg.id = View.generateViewId(); btEpgReset.id = View.generateViewId()
         etEpg.nextFocusDownId = etTz.id
         etTz.nextFocusUpId = etEpg.id
         etTz.nextFocusDownId = btEpgProfile.id
         btEpgProfile.nextFocusUpId = etTz.id
-        btEpgProfile.nextFocusDownId = btEpg.id
-        btEpg.nextFocusUpId = btEpgProfile.id
+        btEpgProfile.nextFocusDownId = btType.id
+        btType.nextFocusUpId = btEpgProfile.id
+        btType.nextFocusDownId = btEpg.id
+        btEpg.nextFocusUpId = btType.id
         btEpg.nextFocusDownId = btEpgReset.id
         btEpgReset.nextFocusUpId = btEpg.id
         // ----- Воспроизведение -----
-        btType = small(tvButton("")).apply {
-            setOnClickListener {
-                showChoice(L.t("Тип архива по умолчанию"), types.map { L.t(typeNames[it].orEmpty()) }, types.indexOf(ctype)) {
-                    ctype = types[it]; prefs.edit().putString("ct", ctype).apply(); text = typeLabel()
-                }
-            }
-        }
         val btSound = small(tvButton(L.t("♫ Звук, субтитры, формат"))).apply { setOnClickListener { openPlayerOptions() } }
         btOk = small(tvButton("")).apply {
             setOnClickListener {
@@ -1671,7 +1676,7 @@ class MainActivity : Activity() {
 
         // Tab 2: Воспроизведение
         tab(L.t("Воспроизведение"), R.drawable.ic_tab_playback, Theme.SetupTab.PLAYBACK) {
-            addView(btType); addView(btOk); addView(btZap); addView(btWrap); addView(btSound)
+            addView(btOk); addView(btZap); addView(btWrap); addView(btSound)
         }
 
         // Tab 3: Оформление
