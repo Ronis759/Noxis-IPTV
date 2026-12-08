@@ -415,6 +415,15 @@ class MainActivity : Activity() {
         return (if (android.os.Build.VERSION.SDK_INT >= 24) c.locales[0] else c.locale).language
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Вернулись к телевизору — сразу забираем правки, сделанные на сайте.
+        if (prefs.getString("devlinked", "")?.isNotEmpty() == true) {
+            ui.removeCallbacks(deviceSyncTick)
+            ui.postDelayed(deviceSyncTick, 0)
+        }
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         // Программу может запустить установщик обновлений — не корнем своей задачи. Тогда после
