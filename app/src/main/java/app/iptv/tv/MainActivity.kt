@@ -1389,9 +1389,6 @@ class MainActivity : Activity() {
             background = Glass.bg(Theme.accent, focusFill(), 8f)
             setOnClickListener { addOpenPlaylist() }
         }
-        val btReload = small(tvButton(L.t("Обновить плейлист"))).apply {
-            setOnClickListener { if (applySource(true) == 2) closePanels() }
-        }
         tvStat = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(4), 0, 0) }
         tvLink = TextView(this).apply { textSize = 13f; setTextColor(gray); setPadding(dp(2), dp(2), 0, 0) }
         btEpg = small(tvButton(L.t("Обновить программу передач"))).apply {
@@ -1693,13 +1690,6 @@ class MainActivity : Activity() {
             addView(btLinkSite)
             addView(btManager)
             addView(tvLink)
-            addView(View(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
-                    topMargin = dp(10); bottomMargin = dp(2)
-                }
-                setBackgroundColor(Theme.cardStroke)
-            })
-            addView(btReload)
         }
         // Tab 1: Телепрограмма (перенесено из Источников)
         tab(L.t("Телепрограмма"), R.drawable.ic_tab_epg, Theme.SetupTab.EPG) {
@@ -3349,7 +3339,9 @@ class MainActivity : Activity() {
         }
         fun field(hint: String): EditText = EditText(this).apply {
             this.hint = hint; setSingleLine()
-            isFocusable = true; isFocusableInTouchMode = true; isClickable = true
+            // Без isFocusableInTouchMode: на ТВ ОК на поле открывает клавиатуру через click,
+            // а стрелки спокойно переводят фокус на кнопки окна.
+            isFocusable = true; isClickable = true
             minHeight = dp(44); minimumHeight = dp(44)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
@@ -3357,6 +3349,7 @@ class MainActivity : Activity() {
                 setColor(Glass.overWhite(Theme.deep, 0x08)); setStroke(dp(1), Theme.cardStroke)
             }
             setTextColor(Color.WHITE)
+            setOnClickListener { showKeyboard(it) }
         }
 
         val nameEt = field(L.t("Название"))
@@ -3386,7 +3379,8 @@ class MainActivity : Activity() {
             pickFile()
         }
 
-        showOverlayDialog(L.t("Новый плейлист"), box, 0, true, 620, false,
+        // focusContent=false: фокус сразу на кнопке «Сохранить и открыть» — ОК работает с первого нажатия.
+        showOverlayDialog(L.t("Новый плейлист"), box, 0, false, 620, false,
             L.t("Сохранить и открыть") to {
                 val name = nameEt.text.toString().trim()
                 val url = urlEt.text.toString().trim()
@@ -3394,24 +3388,28 @@ class MainActivity : Activity() {
                 val local = addFormFileKey.isNotEmpty()
                 if (!local && url.isEmpty()) {
                     toast(L.t("Укажите ссылку или выберите файл"))
-                    showAddPlaylistDialog()
+                    urlEt.requestFocus()
                     return@to
                 }
                 if (!local && !DeviceLink.validUrl(url)) {
                     toast(L.t("Ссылка должна начинаться с http:// или https://"))
-                    showAddPlaylistDialog()
+                    urlEt.requestFocus()
                     return@to
                 }
                 val key = if (local) addFormFileKey else url
                 addFormFileKey = ""
                 addFormFileName = null; addFormFileHint = null
+                closeAppDlg()
                 savePlaylist(name.ifEmpty { if (local) L.t("Локальный файл") else Iptv.hostOf(url) }, key, epg)
                 if (addSource(key)) {
                     toast(L.t("Плейлист добавлен"))
                     closePanels(); loadAll(false)
                 }
             },
-            L.t("Отмена") to { addFormFileKey = ""; addFormFileName = null; addFormFileHint = null }
+            L.t("Отмена") to {
+                addFormFileKey = ""; addFormFileName = null; addFormFileHint = null
+                closeAppDlg()
+            }
         )
     }
 
@@ -3421,15 +3419,19 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
         var rows = listOf<Server>()
+        // Кнопки строк, чтобы после перерисовки вернуть фокус на ту же позицию.
+        val rowButtons = ArrayList<Button>()
 
-        fun render(sel: Int = -1) {
+        fun render(sel: Int) {
             box.removeAllViews()
+            rowButtons.clear()
             rows = savedPlaylists().sortedBy { plOrder.indexOf(it.pl).let { i -> if (i < 0) plOrder.size else i } }
             if (rows.isEmpty()) {
                 box.addView(TextView(this).apply {
                     text = L.t("Плейлистов пока нет. Добавьте их кнопкой «Добавить плейлист».")
                     textSize = 14f; setTextColor(Theme.gray); setPadding(dp(4), dp(16), dp(4), dp(16))
                 })
+                appDlgNavRebuild?.invoke()
                 return
             }
             rows.forEachIndexed { i, srv ->
@@ -3438,12 +3440,21 @@ class MainActivity : Activity() {
                     setPadding(dp(4), dp(5), dp(4), dp(5))
                     gravity = Gravity.CENTER_VERTICAL
                 }
-                val name = TextView(this).apply {
+                // Название и под ним ссылка — во второй строке, мелким шрифтом.
+                val info = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                info.addView(TextView(this).apply {
                     text = srv.name.ifBlank { sourceName(srv.pl) }
                     textSize = 14f; setTextColor(Color.WHITE); maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                }
+                })
+                info.addView(TextView(this).apply {
+                    text = srv.pl
+                    textSize = 11f; setTextColor(Theme.gray); maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                })
                 fun mini(t: String): Button = tvButton(t).apply {
                     textSize = 13f; minWidth = dp(46); minimumWidth = dp(46)
                     minHeight = dp(40); minimumHeight = dp(40)
@@ -3451,11 +3462,26 @@ class MainActivity : Activity() {
                 }
                 val up = mini("↑"); val down = mini("↓")
                 val open = mini(L.t("Открыть")); val edit = mini(L.t("Изменить")); val del = mini("✕")
+                rowButtons.add(up); rowButtons.add(down); rowButtons.add(open); rowButtons.add(edit); rowButtons.add(del)
                 up.setOnClickListener {
-                    if (i > 0) { plOrder = plOrder.toMutableList().apply { val j = indexOf(srv.pl); if (j > 0) { val t = this[j - 1]; this[j - 1] = this[j]; this[j] = t } }; render(i - 1) }
+                    if (i > 0) {
+                        plOrder = plOrder.toMutableList().apply {
+                            val j = indexOf(srv.pl)
+                            if (j > 0) { val t = this[j - 1]; this[j - 1] = this[j]; this[j] = t }
+                        }
+                        prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
+                        render(i - 1)
+                    }
                 }
                 down.setOnClickListener {
-                    if (i < rows.size - 1) { plOrder = plOrder.toMutableList().apply { val j = indexOf(srv.pl); if (j in 0 until size - 1) { val t = this[j + 1]; this[j + 1] = this[j]; this[j] = t } }; render(i + 1) }
+                    if (i < rows.size - 1) {
+                        plOrder = plOrder.toMutableList().apply {
+                            val j = indexOf(srv.pl)
+                            if (j in 0 until size - 1) { val t = this[j + 1]; this[j + 1] = this[j]; this[j] = t }
+                        }
+                        prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
+                        render((i + 1).coerceAtMost(rows.size - 1))
+                    }
                 }
                 open.setOnClickListener {
                     if (addSource(srv.pl)) { toast(L.t("Плейлист открыт")); closePanels(); loadAll(false) }
@@ -3463,13 +3489,16 @@ class MainActivity : Activity() {
                 edit.setOnClickListener {
                     val et = EditText(this@MainActivity).apply {
                         setText(srv.name); hint = L.t("Название"); setSingleLine(); minHeight = dp(44)
+                        isFocusable = true; isClickable = true
+                        setOnClickListener { showKeyboard(it) }
                     }
-                    showOverlayDialog(L.t("Переименовать плейлист"), et, 0, true, 520, false,
+                    showOverlayDialog(L.t("Переименовать плейлист"), et, 0, false, 520, false,
                         L.t("Сохранить") to {
                             savePlaylist(et.text.toString().trim().ifBlank { sourceName(srv.pl) }, srv.pl, srv.epg)
-                            render(i)
+                            // Вложенное окно закрыло менеджер — открываем его заново на той же строке.
+                            showPlaylistManager(i)
                         },
-                        L.t("Отмена") to { render(i) }
+                        L.t("Отмена") to { showPlaylistManager(i) }
                     )
                 }
                 del.setOnClickListener {
@@ -3489,19 +3518,32 @@ class MainActivity : Activity() {
                             })
                             ed.apply()
                             etPl.setText(cur.joinToString("\n"))
-                            render()
+                            render((i - 1).coerceAtLeast(0))
                         }
                         .setNegativeButton(L.t("Отмена"), null)
                         .show()
                 }
-                row.addView(name)
+                row.addView(info)
                 row.addView(up); row.addView(down); row.addView(open); row.addView(edit); row.addView(del)
                 box.addView(row)
             }
+            // Важно: содержимое окна перерисовано — пересобрать обход пультом, иначе фокус теряется.
+            appDlgNavRebuild?.invoke()
+            rowButtons.getOrNull(sel * 5)?.post {
+                if (appDlg != null) rowButtons.getOrNull(sel * 5)?.requestFocus()
+            }
         }
-        render(focusIdx)
+
+        render(focusIdx.coerceAtLeast(0))
         showOverlayDialog(L.t("Менеджер плейлистов"), scroll, 0, true, 620, false,
-            L.t("Закрыть") to { plOrder = savedPlaylists().map { it.pl } }
+            L.t("Обновить плейлист") to {
+                closeAppDlg()
+                if (applySource(true) == 2) closePanels()
+            },
+            L.t("Закрыть") to {
+                prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
+                closeAppDlg()
+            }
         )
     }
 

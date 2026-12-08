@@ -363,6 +363,7 @@ object En {
         "«{0}» будет удалён из списка." to "\"{0}\" will be removed from the list.",
         "Удалить" to "Delete",
         "Плейлист открыт" to "Playlist opened",
+        "Обновить плейлист" to "Update playlist",
         "Открытые каналы" to "Public channels",
         "Открытый" to "Public",
         "＋ Добавить плейлист" to "＋ Add playlist",
