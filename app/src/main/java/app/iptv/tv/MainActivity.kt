@@ -3483,7 +3483,8 @@ class MainActivity : Activity() {
                     textSize = 12f; minWidth = dp(76); minimumWidth = dp(76)
                     minHeight = dp(40); minimumHeight = dp(40)
                     setPadding(dp(6), dp(2), dp(6), dp(2))
-                    (layoutParams as? LinearLayout.LayoutParams)?.leftMargin = dp(4)
+                    // tvButton задаёт MATCH_PARENT — здесь нужна только ширина по тексту.
+                    layoutParams = LinearLayout.LayoutParams(-2, dp(40)).apply { leftMargin = dp(4) }
                 }
                 val edit = mini(L.t("Изменить")); val del = mini(L.t("Удалить"))
                 rowButtons.add(edit); rowButtons.add(del)
