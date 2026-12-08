@@ -193,6 +193,8 @@ class MainActivity : Activity() {
     private var addFormFileHint: TextView? = null
     /** Порядок плейлистов в менеджере: ключи через перевод строки. */
     private var plOrder: List<String> = emptyList()
+    /** Удалённые пользователем плейлисты — больше не появляются в менеджере. */
+    private var plRemoved: List<String> = emptyList()
     /** Подключённые источники (для списка групп) и раскрытые в нём источники. */
     private var sources: List<Source> = emptyList()
     private var multiSrc = false
@@ -580,6 +582,7 @@ class MainActivity : Activity() {
         sortMode = prefs.getString("sort", "list") ?: "list"
         customOrder = (prefs.getString("order", "") ?: "").split("\n").filter { it.isNotEmpty() }.toMutableList()
         plOrder = (prefs.getString("plorder", "") ?: "").split("\n").filter { it.isNotEmpty() }
+        plRemoved = (prefs.getString("plremoved", "") ?: "").split("\n").filter { it.isNotEmpty() }
         // по умолчанию — сетевой плейлист, а не локальный файл
         if (prefs.getString("pl", "") == "local" && getString(R.string.default_playlist).isNotEmpty())
             prefs.edit().putString("pl", getString(R.string.default_playlist)).putString("epg", getString(R.string.default_epg)).apply()
@@ -3507,16 +3510,21 @@ class MainActivity : Activity() {
         showOverlayDialog(L.t("Плейлист"), info, 0, false, 640, false,
             L.t("Изменить") to { showPlaylistEdit(srv, idx) },
             L.t("Удалить") to {
-                android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
-                    .setTitle(L.t("Удалить плейлист?"))
-                    .setMessage(L.f("«{0}» будет удалён из плеера полностью: список и сохранённая копия.", srv.name.ifBlank { srv.pl }))
-                    .setPositiveButton(L.t("Удалить")) { _, _ ->
+                // Своё окно подтверждения: системный AlertDialog на приставках часто не реагирует на пульт.
+                val ask = TextView(this).apply {
+                    text = L.f("«{0}» будет удалён из плеера полностью: список и сохранённая копия.", srv.name.ifBlank { srv.pl })
+                    textSize = 14f; setTextColor(Color.WHITE); setPadding(dp(4), dp(8), dp(4), dp(8))
+                }
+                showOverlayDialog(L.t("Удалить плейлист?"), ask, 0, false, 640, false,
+                    L.t("Удалить") to {
                         val keys = selectedList().filter { it != srv.pl }
                         val ed = prefs.edit()
                         ed.putString("selected_playlists", keys.joinToString("\n"))
                         ed.putString("pl", keys.joinToString("\n"))
                         plOrder = plOrder.filter { it != srv.pl }
                         ed.putString("plorder", plOrder.joinToString("\n"))
+                        plRemoved = (plRemoved + srv.pl).distinct()
+                        ed.putString("plremoved", plRemoved.joinToString("\n"))
                         val kept = savedPlaylists().filter { it.pl != srv.pl }
                         ed.putString("saved_playlists", kept.joinToString("\n") {
                             listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
@@ -3524,10 +3532,13 @@ class MainActivity : Activity() {
                         ed.apply()
                         // Удаляем кэш плейлиста, чтобы он не подхватился снова.
                         Repository.deletePlaylistCache(filesDir, srv.pl)
+                        // И убираем источник из загруженных каналов — иначе allPlaylists вернёт его обратно.
+                        chans = chans.filter { it.src != srv.pl }
+                        sources = sources.filter { it.key != srv.pl }
+                        Session.chans = chans; Session.pl = keys.joinToString("\n")
                         etPl.setText(keys.joinToString("\n"))
                         pushDeviceAsync()
                         closeAppDlg()
-                        // Если удалили текущий — переключаемся на первый оставшийся.
                         if (isCurrent && keys.isNotEmpty()) {
                             setSelected(listOf(keys[0]))
                             toast(L.t("Плейлист удалён. Открыт другой плейлист."))
@@ -3536,9 +3547,9 @@ class MainActivity : Activity() {
                             toast(L.t("Плейлист удалён"))
                             showPlaylistsDialog(idx.coerceAtMost(maxOf(kept.size - 1, 0)).coerceAtLeast(0))
                         }
-                    }
-                    .setNegativeButton(L.t("Отмена"), null)
-                    .show()
+                    },
+                    L.t("Отмена") to { showPlaylistInfo(srv, idx) }
+                )
             },
             L.t("Назад") to { showPlaylistsDialog(idx) }
         )
@@ -4404,13 +4415,13 @@ class MainActivity : Activity() {
      * Недостающие записи сразу дописываются в `saved_playlists`, чтобы ушли на сайт.
      */
     private fun allPlaylists(): List<Server> {
-        val saved = savedPlaylists().toMutableList()
+        val saved = savedPlaylists().filter { it.pl !in plRemoved }.toMutableList()
         val known = saved.map { it.pl }.toHashSet()
         // Плейлисты, реально загруженные на ТВ: даже если настройки пусты, каналы помнят свой источник.
         val loaded = (chans.map { it.src } + sources.map { it.key })
-            .filter { it.isNotEmpty() && it != "local" && !it.startsWith("local:") }
+            .filter { it.isNotEmpty() && it != "local" && !it.startsWith("local:") && it !in plRemoved }
         // Плюс всё из pl / selected_playlists (в том числе введённое вручную).
-        val keys = (selectedList() + loaded).distinct().filter { it.isNotEmpty() }
+        val keys = (selectedList() + loaded).distinct().filter { it.isNotEmpty() && it !in plRemoved }
         val extra = keys.filter { it !in known }
         if (extra.isNotEmpty()) {
             val lines = saved.map { listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ") }.toMutableList()
