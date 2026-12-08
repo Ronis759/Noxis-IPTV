@@ -4220,7 +4220,7 @@ class MainActivity : Activity() {
 
         // Название: при привязке — имя устройства, до неё — документ. На сайте это заголовок карточки.
         box.addView(TextView(this).apply {
-            text = if (linked) deviceName() else L.t("Связь с телевизором")
+            text = if (linked) deviceName() else L.t("Связь с сайтом")
             textSize = 22f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -4228,7 +4228,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(-1, -2))
         box.addView(TextView(this).apply {
-            text = L.t("Проверьте, что это ваш телевизор, и привяжите его к этому браузеру.")
+            text = L.t("Свяжите ваше устройство с сайтом")
             textSize = 13f
             setTextColor(Theme.sub)
             setPadding(0, dp(2), 0, dp(10))
@@ -4280,6 +4280,16 @@ class MainActivity : Activity() {
             textSize = 12f
             setTextColor(Theme.gray)
             setPadding(dp(2), dp(10), 0, dp(2))
+        }, LinearLayout.LayoutParams(-1, -2))
+
+        // Крупная жёлтая ссылка на сайт — под окном кода.
+        box.addView(TextView(this).apply {
+            text = "https://ronis759.github.io/Noxis-IPTV-WEB"
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Theme.SITE_ACCENT)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            linksClickable = true
         }, LinearLayout.LayoutParams(-1, -2))
 
         val status = TextView(this).apply {

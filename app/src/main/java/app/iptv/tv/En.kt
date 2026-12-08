@@ -494,6 +494,8 @@ object En {
         // привязка устройства и синхронизация плейлистов с сайта
         "Привязать телевизор" to "Connect this TV",
         "Связь с телевизором" to "TV connection",
+        "Связь с сайтом" to "Website connection",
+        "Свяжите ваше устройство с сайтом" to "Connect your device to the website",
         "Привязан" to "Connected",
         "Не привязан" to "Not connected",
         "Код с телевизора" to "Code from the TV",
