@@ -1005,8 +1005,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Кнопка в стиле [tvButton], но с иконкой справа. Возвращает LinearLayout (фокусируемый),
-     * текст и ImageView доступны через теги "text" и "icon".
+     * Кнопка в стиле [tvButton], но с иконкой слева от надписи. Возвращает LinearLayout (фокусируемый).
      */
     private fun tvButtonWithIcon(t: String, iconRes: Int): LinearLayout {
         val b = tvButton("")
@@ -1021,7 +1020,7 @@ class MainActivity : Activity() {
         val ic = ImageView(this).apply {
             setImageResource(iconRes)
             setColorFilter(Theme.sub, android.graphics.PorterDuff.Mode.SRC_IN)
-            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { leftMargin = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(10) }
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1032,7 +1031,7 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(8), dp(18), dp(8))
             background = b.background
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-            addView(text); addView(ic)
+            addView(ic); addView(text)
         }
     }
 
@@ -1422,8 +1421,8 @@ class MainActivity : Activity() {
         btLinkSite = tvButtonWithIcon(L.t("Привязать устройство к сайту"), R.drawable.ic_link_off).apply {
             setOnClickListener { showCodeDialog() }
         }
-        linkIcon = btLinkSite.getChildAt(1) as ImageView
-        linkLabel = btLinkSite.getChildAt(0) as TextView
+        linkIcon = btLinkSite.getChildAt(0) as ImageView
+        linkLabel = btLinkSite.getChildAt(1) as TextView
         updateLinkButton()
         // яркая кнопка: сразу подключает открытый плейлист публичных каналов
         btOpenPlaylist = small(tvButton(L.t("Добавить открытый плейлист"))).apply {
