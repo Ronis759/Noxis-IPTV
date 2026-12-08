@@ -4897,6 +4897,22 @@ class MainActivity : Activity() {
         // источники для списка групп: только те, у которых есть каналы
         val keys = ch.map { it.src }.filter { it.isNotEmpty() }.distinct()
             .sortedBy { plOrder.indexOf(it).let { i -> if (i < 0) plOrder.size else i } }
+        // Каналы загрузились — фиксируем их источники в настройках, чтобы менеджер плейлистов
+        // видел их даже если pl/selected_playlists оказались пусты.
+        if (keys.isNotEmpty()) {
+            val known = savedPlaylists().map { it.pl }.toHashSet()
+            val lines = savedPlaylists().map {
+                listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
+            }.toMutableList()
+            keys.forEach { k ->
+                if (k !in known) {
+                    lines.add(listOf("", k, "").joinToString("\t"))
+                    known.add(k)
+                }
+            }
+            // Не трогаем pl/selected_playlists: их ведёт пользователь, только пополняем список.
+            prefs.edit().putString("saved_playlists", lines.joinToString("\n")).apply()
+        }
         sources = keys.map { k ->
             val n = ch.firstOrNull { it.src == k }?.srcName?.takeIf { it.isNotBlank() } ?: sourceName(k)
             Source(k, n)
