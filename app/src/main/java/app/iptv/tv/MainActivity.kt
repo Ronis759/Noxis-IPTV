@@ -3415,7 +3415,7 @@ class MainActivity : Activity() {
 
     /** Менеджер плейлистов: порядок (↑/↓), открытие, переименование и удаление с подтверждением. */
     private fun showPlaylistManager(focusIdx: Int = -1) {
-        plOrder = savedPlaylists().map { it.pl }
+        plOrder = allPlaylists().map { it.pl }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
         var rows = listOf<Server>()
@@ -3425,7 +3425,7 @@ class MainActivity : Activity() {
         fun render(sel: Int) {
             box.removeAllViews()
             rowButtons.clear()
-            rows = savedPlaylists().sortedBy { plOrder.indexOf(it.pl).let { i -> if (i < 0) plOrder.size else i } }
+            rows = allPlaylists().sortedBy { plOrder.indexOf(it.pl).let { i -> if (i < 0) plOrder.size else i } }
             if (rows.isEmpty()) {
                 box.addView(TextView(this).apply {
                     text = L.t("Плейлистов пока нет. Добавьте их кнопкой «Добавить плейлист».")
@@ -3536,6 +3536,10 @@ class MainActivity : Activity() {
 
         render(focusIdx.coerceAtLeast(0))
         showOverlayDialog(L.t("Менеджер плейлистов"), scroll, 0, true, 620, false,
+            L.t("Добавить плейлист") to {
+                closeAppDlg()
+                showAddPlaylistDialog()
+            },
             L.t("Обновить плейлист") to {
                 closeAppDlg()
                 if (applySource(true) == 2) closePanels()
@@ -4346,6 +4350,28 @@ class MainActivity : Activity() {
             val p = it.split("\t")
             if (p.size >= 2 && p[1].isNotEmpty()) Server(p[0], p[1], p.getOrElse(2) { "" }) else null
         }
+
+    /**
+     * Все плейлисты для менеджера: сохранённые плюс те, что добавлены на телевизоре раньше
+     * (они могут лежать только в `pl`/`selected_playlists`, без записи в `saved_playlists`).
+     * Недостающие записи сразу дописываются в `saved_playlists`, чтобы ушли на сайт.
+     */
+    private fun allPlaylists(): List<Server> {
+        val saved = savedPlaylists().toMutableList()
+        val known = saved.map { it.pl }.toHashSet()
+        val extra = selectedList().distinct().filter { it.isNotEmpty() && it !in known }
+        if (extra.isNotEmpty()) {
+            val ed = prefs.edit()
+            val lines = saved.map { listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ") }.toMutableList()
+            extra.forEach { key ->
+                val n = customName(key) ?: sourceName(key)
+                lines.add(listOf(n, key, "").joinToString("\t").replace("\n", " "))
+                saved.add(Server(n, key, ""))
+            }
+            ed.putString("saved_playlists", lines.joinToString("\n")).apply()
+        }
+        return saved
+    }
 
     /* ---------- своё имя плейлиста ---------- */
 
