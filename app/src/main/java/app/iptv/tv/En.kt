@@ -473,5 +473,11 @@ object En {
         "Данные с сервера слишком большие" to "Data from the server is too large",
         "Noxis IPTV" to "Noxis IPTV",
         "Android TV" to "Android TV",
+        "Ключ устройства" to "Device key",
+        "Ключ даёт доступ к плейлистам. Никому его не показывайте." to "The key gives access to playlists. Do not show it to anyone.",
+        "Сменить ключ" to "Change key",
+        "Создать новый ключ? Старые браузеры потеряют доступ, плейлисты останутся на телевизоре." to "Create a new key? Old browsers will lose access; playlists stay on the TV.",
+        "Создать новый ключ" to "Create new key",
+        "Ключ устройства изменён. Старые браузеры отключены." to "Device key changed. Old browsers are disconnected.",
     )
 }

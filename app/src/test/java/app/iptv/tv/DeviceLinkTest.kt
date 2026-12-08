@@ -88,10 +88,15 @@ class DeviceLinkTest {
         assertEquals(DeviceLink.PairState.Missing, DeviceLink.parsePair("{\"device\":\"BAD\"}"))
     }
 
-    @Test fun pair_body_has_server_time_and_device() {
+    @Test fun pair_body_has_server_time_and_tv_id() {
         val b = DeviceLink.pairBody(testId)
-        assertTrue(b.contains("\"device\":\"$testId\""))
+        assertTrue(b.contains("\"tv\":\"$testId\""))
         assertTrue(b.contains("{\".sv\":\"timestamp\"}"))
+    }
+
+    @Test fun group_key_splits_id_into_fours() {
+        assertEquals("AB3K-9Z23-4567-89JK", DeviceLink.groupKey(testId))
+        assertEquals("BAD", DeviceLink.groupKey("BAD"))
     }
 
     @Test fun valid_url_checks_scheme_and_spaces() {

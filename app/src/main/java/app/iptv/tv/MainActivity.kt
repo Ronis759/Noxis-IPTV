@@ -155,6 +155,8 @@ class MainActivity : Activity() {
     private var codePollStart = 0L
     private var codeStatus: TextView? = null
     private var codeTimer: TextView? = null
+    /** Имя устройства обновляем в облаке один раз за запуск. */
+    @Volatile private var nameSynced = false
     /** Обратный отсчёт срока действия кода (раз в секунду). */
     private val codeTick = object : Runnable {
         override fun run() {
@@ -3729,6 +3731,10 @@ class MainActivity : Activity() {
 
     /** ID этого телевизора в облаке. Не входит в резервную копию настроек (иначе копируется на другой ТВ). */
     private fun deviceId(): String {
+        // Если браузер уже привязан, работаем под его ID — так сайт и телевизор смотрят в одну ветку.
+        val linked = prefs.getString("devlinked", "") ?: ""
+        if (DeviceLink.validId(linked)) return linked
+
         var id = prefs.getString("devid", "") ?: ""
         if (!DeviceLink.validId(id)) {
             id = DeviceLink.newId()
@@ -3749,9 +3755,19 @@ class MainActivity : Activity() {
             .map { DeviceLink.Item(sourceName(it.pl), it.pl, it.epg.ifBlank { globalEpg }) }
     }
 
-    /** Имя телевизора в списке устройств сайта. */
-    private fun deviceName(): String = L.t("Noxis IPTV") + " · " +
-        (android.os.Build.MODEL ?: L.t("Android TV")).take(DeviceLink.NAME_MAX / 2)
+    /** Имя телевизора на сайте: производитель и модель, например «Xiaomi Mi Box S». */
+    private fun deviceName(): String {
+        val maker = (android.os.Build.MANUFACTURER ?: "").trim()
+            .takeIf { it.isNotEmpty() && !it.equals("unknown", true) } ?: ""
+        val model = (android.os.Build.MODEL ?: "").trim()
+            .takeIf { it.isNotEmpty() && !it.equals("unknown", true) } ?: ""
+        val name = when {
+            model.isEmpty() -> maker
+            maker.isEmpty() || model.lowercase(Locale.ROOT).startsWith(maker.lowercase(Locale.ROOT)) -> model
+            else -> "$maker $model"
+        }.replace(Regex("\\s+"), " ").trim()
+        return DeviceLink.cleanName(name.ifEmpty { L.t("Android TV") })
+    }
 
     /**
      * Следующая ревизия для отправки: больше и локальной, и серверной.
@@ -3828,6 +3844,11 @@ class MainActivity : Activity() {
         override fun run() {
             if (prefs.getString("devlinked", "")?.isEmpty() != false) return
             Thread {
+                // Один раз за запуск обновляем имя устройства (старые записи были «Noxis IPTV · …»).
+                if (!nameSynced) {
+                    nameSynced = true
+                    try { DeviceLink.saveName(deviceId(), deviceName()) } catch (e: Exception) { }
+                }
                 val changed = try { pullDevice() } catch (e: Exception) { false }
                 if (changed) ui.post {
                     toast(L.t("Плейлисты обновлены с сайта"))
@@ -3843,6 +3864,7 @@ class MainActivity : Activity() {
     private fun showCodeDialog() {
         val code = DeviceLink.newCode()
         val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
+        val deviceKey = deviceId()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(2), 0, dp(2), 0)
@@ -3934,6 +3956,29 @@ class MainActivity : Activity() {
         }
         right.addView(status)
 
+        // Ключ устройства: по нему можно войти с любого браузера без нового кода.
+        right.addView(TextView(this).apply {
+            text = L.t("Ключ устройства")
+            textSize = 11f
+            setTextColor(Theme.gray)
+            letterSpacing = 0.12f
+            setPadding(0, dp(8), 0, dp(1))
+        })
+        right.addView(TextView(this).apply {
+            text = DeviceLink.groupKey(deviceKey)
+            textSize = 16f
+            setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            setTextColor(Theme.accent)
+            letterSpacing = 0.08f
+            setTextIsSelectable(true)
+        })
+        right.addView(TextView(this).apply {
+            text = L.t("Ключ даёт доступ к плейлистам. Никому его не показывайте.")
+            textSize = 11f
+            setTextColor(Theme.sub)
+            setPadding(0, dp(1), 0, 0)
+        })
+
         val qrSize = when {
             resources.displayMetrics.widthPixels >= dp(1600) -> 170
             resources.displayMetrics.widthPixels >= dp(1000) -> 160
@@ -3971,6 +4016,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
         showOverlayDialog("", scroll, 290, false, 620,
             *(if (linked) arrayOf(L.t("Отключить от сайта") to { unlinkDevice() }) else emptyArray()),
+            L.t("Сменить ключ") to { askRotateKey() },
             L.t("Закрыть") to { closeAppDlg() })
         codeStatus = status
         codeTimer = timer
@@ -3980,11 +4026,10 @@ class MainActivity : Activity() {
         ui.postDelayed(codeTick, 0)
         Thread {
             try {
-                DeviceLink.createPair(code)
+                DeviceLink.createPair(code, deviceKey)
                 // сразу публикуем текущие плейлисты, чтобы браузер увидел их после ввода кода
-                val id = deviceId()
-                val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
-                DeviceLink.saveDevice(id, rev, deviceName(), linkedItems())
+                val rev = nextDeviceRev(deviceKey, prefs.getInt("devrev", 0))
+                DeviceLink.saveDevice(deviceKey, rev, deviceName(), linkedItems())
                 prefs.edit().putInt("devrev", rev).apply()
                 ui.post {
                     if (codePollCode == code) {
@@ -4031,10 +4076,14 @@ class MainActivity : Activity() {
                     why != null -> codeStatus?.text = L.t("Нет связи с облаком. Проверяем ещё…")
                     state is DeviceLink.PairState.Ready -> {
                         val id = state.device
-                        // devrev не сбрасываем: плейлисты уже опубликованы при создании кода
-                        prefs.edit().putString("devlinked", id).apply()
+                        // Ключ и привязка — один ID: сайт и телевизор смотрят в одну ветку.
+                        prefs.edit().putString("devid", id).putString("devlinked", id).apply()
                         stopCodePoll()
-                        Thread { DeviceLink.removePair(code) }.start()
+                        Thread {
+                            DeviceLink.removePair(code)
+                            // Публикуем список под ID, который выбрал браузер (нужно и старым версиям сайта).
+                            try { pushDevice() } catch (e: Exception) { }
+                        }.start()
                         closeAppDlg()
                         ui.removeCallbacks(deviceSyncTick)
                         ui.postDelayed(deviceSyncTick, 0)
@@ -4050,6 +4099,44 @@ class MainActivity : Activity() {
                 if (codePollCode == code) ui.postDelayed(codePoll, 2000)
             }
         }.start()
+    }
+
+    /** Спросить перед сменой ключа: старые браузеры потеряют доступ. */
+    private fun askRotateKey() {
+        val text = TextView(this).apply {
+            text = L.t("Создать новый ключ? Старые браузеры потеряют доступ, плейлисты останутся на телевизоре.")
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setLineSpacing(0f, 1.15f)
+        }
+        showOverlayDialog(L.t("Сменить ключ"), text, 0, false,
+            L.t("Создать новый ключ") to { rotateKey() },
+            L.t("Отмена") to { closeAppDlg(); showCodeDialog() })
+    }
+
+    /** Новый ключ: публикуем плейлисты под новым ID, старую ветку удаляем. */
+    private fun rotateKey() {
+        val old = deviceId()
+        val fresh = DeviceLink.newId()
+        val linked = prefs.getString("devlinked", "")?.isNotEmpty() == true
+        val ed = prefs.edit().putString("devid", fresh).putInt("devrev", 0)
+        if (linked) ed.putString("devlinked", fresh) else ed.remove("devlinked")
+        ed.apply()
+
+        Thread {
+            try {
+                val rev = nextDeviceRev(fresh, 0)
+                DeviceLink.saveDevice(fresh, rev, deviceName(), linkedItems())
+                prefs.edit().putInt("devrev", rev).apply()
+            } catch (e: Exception) {
+                // нет связи — новый код опубликует список при следующем открытии окна
+            }
+            if (old.isNotEmpty() && old != fresh) DeviceLink.removeDevice(old)
+        }.start()
+
+        closeAppDlg()
+        showCodeDialog()
+        toast(L.t("Ключ устройства изменён. Старые браузеры отключены."))
     }
 
     /** Отключить телевизор от сайта: плейлисты остаются, синхронизация выключается. */

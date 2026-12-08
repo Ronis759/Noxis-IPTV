@@ -128,9 +128,16 @@ object DeviceLink {
         return rest.isNotEmpty() && !rest.startsWith("/")
     }
 
-    /** Тело для `/pair/<КОД>` (серверное время + ID устройства). */
+    /** Тело для `/pair/<КОД>`: серверное время и ID телевизора, к которому привязывают браузер. */
     fun pairBody(id: String): String =
-        "{\"ts\":{\".sv\":\"timestamp\"},\"device\":\"$id\"}"
+        "{\"ts\":{\".sv\":\"timestamp\"},\"state\":\"wait\",\"tv\":\"$id\"}"
+
+    /** Тело для PATCH имени устройства: не трогает rev и плейлисты. */
+    fun nameBody(name: String): String = "{\"name\":\"${jsonEsc(cleanName(name))}\"}"
+
+    /** Ключ устройства для показа человеку: «ABCD-EFGH-JKMN-PQRS». */
+    fun groupKey(id: String): String =
+        if (validId(id)) id.chunked(4).joinToString("-") else id
 
     /** Тело для `/devices/<ID>`: ревизия, серверное время, имя и данные одной строкой. */
     fun deviceBody(rev: Int, name: String, items: List<Item>): String {
@@ -189,11 +196,11 @@ object DeviceLink {
 
     private fun jsonEsc(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"")
 
-    /** Создаёт код привязки. Вызывать из фонового потока. */
-    fun createPair(code: String) {
+    /** Создаёт код привязки и сообщает браузеру ID этого телевизора. Вызывать из фонового потока. */
+    fun createPair(code: String, tvId: String) {
         val c = normalize(code) ?: throw LinkError(L.f("Код — {0} букв и цифр", CloudBackup.CODE_LEN))
-        val body = "{\"ts\":{\".sv\":\"timestamp\"},\"state\":\"wait\"}".toByteArray(Charsets.UTF_8)
-        request(pairUrl(c), "PUT", body)
+        if (!validId(tvId)) throw LinkError(L.t("Некорректный ID устройства"))
+        request(pairUrl(c), "PUT", pairBody(tvId).toByteArray(Charsets.UTF_8))
     }
 
     /** Браузер привязался: возвращает ID устройства или null, если ещё ждём. */
@@ -218,6 +225,12 @@ object DeviceLink {
         if (!validId(id)) throw LinkError(L.t("Некорректный ID устройства"))
         val body = deviceBody(rev, name, items).toByteArray(Charsets.UTF_8)
         request(deviceUrl(id), "PUT", body)
+    }
+
+    /** Обновляет только имя устройства — без изменения rev и списка плейлистов. */
+    fun saveName(id: String, name: String) {
+        if (!validId(id)) return
+        try { request(deviceUrl(id), "PATCH", nameBody(name).toByteArray(Charsets.UTF_8)) } catch (e: Exception) {}
     }
 
     /** Читает устройство. Вызывать из фонового потока. */
