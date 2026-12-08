@@ -3505,28 +3505,11 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         showOverlayDialog(L.t("Плейлист"), info, 0, false, 640, false,
-            L.t("Открыть") to {
-                if (addSource(srv.pl)) { toast(L.t("Плейлист открыт")); closePanels(); loadAll(false) }
-                else showPlaylistsDialog(idx)
-            },
-            L.t("Изменить") to {
-                val et = EditText(this@MainActivity).apply {
-                    setText(srv.name); hint = L.t("Название"); setSingleLine(); minHeight = dp(44)
-                    isFocusable = true; isClickable = true
-                    setOnClickListener { showKeyboard(it) }
-                }
-                showOverlayDialog(L.t("Переименовать плейлист"), et, 0, false, 520, false,
-                    L.t("Сохранить") to {
-                        savePlaylist(et.text.toString().trim(), srv.pl, srv.epg)
-                        showPlaylistsDialog(idx)
-                    },
-                    L.t("Отмена") to { showPlaylistsDialog(idx) }
-                )
-            },
+            L.t("Изменить") to { showPlaylistEdit(srv, idx) },
             L.t("Удалить") to {
                 android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
                     .setTitle(L.t("Удалить плейлист?"))
-                    .setMessage(L.f("«{0}» будет удалён из списка.", srv.name.ifBlank { srv.pl }))
+                    .setMessage(L.f("«{0}» будет удалён из плеера полностью: список и сохранённая копия.", srv.name.ifBlank { srv.pl }))
                     .setPositiveButton(L.t("Удалить")) { _, _ ->
                         val keys = selectedList().filter { it != srv.pl }
                         val ed = prefs.edit()
@@ -3539,13 +3522,79 @@ class MainActivity : Activity() {
                             listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
                         })
                         ed.apply()
+                        // Удаляем кэш плейлиста, чтобы он не подхватился снова.
+                        Repository.deletePlaylistCache(filesDir, srv.pl)
                         etPl.setText(keys.joinToString("\n"))
-                        showPlaylistsDialog(idx.coerceAtMost(kept.size - 1).coerceAtLeast(0))
+                        pushDeviceAsync()
+                        closeAppDlg()
+                        // Если удалили текущий — переключаемся на первый оставшийся.
+                        if (isCurrent && keys.isNotEmpty()) {
+                            setSelected(listOf(keys[0]))
+                            toast(L.t("Плейлист удалён. Открыт другой плейлист."))
+                            closePanels(); loadAll(false)
+                        } else {
+                            toast(L.t("Плейлист удалён"))
+                            showPlaylistsDialog(idx.coerceAtMost(maxOf(kept.size - 1, 0)).coerceAtLeast(0))
+                        }
                     }
                     .setNegativeButton(L.t("Отмена"), null)
                     .show()
             },
             L.t("Назад") to { showPlaylistsDialog(idx) }
+        )
+    }
+
+    /** Форма редактирования плейлиста: название, ссылка и программа передач. */
+    private fun showPlaylistEdit(srv: Server, idx: Int) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun label(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setTextColor(Theme.gray); setPadding(dp(2), dp(8), 0, dp(3))
+        }
+        fun field(text: String, hint: String): EditText = EditText(this).apply {
+            setText(text); this.hint = hint; setSingleLine(); isFocusable = true; isClickable = true
+            minHeight = dp(44); minimumHeight = dp(44)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { showKeyboard(it) }
+        }
+        val nameEt = field(srv.name, L.t("Название"))
+        val urlEt = field(srv.pl, L.t("Ссылка на плейлист (M3U, M3U8, XSPF)"))
+        val epgEt = field(srv.epg, L.t("Программа передач (XMLTV или .gz, несколько — через запятую)"))
+        box.addView(label(L.t("Название"))); box.addView(nameEt)
+        box.addView(label(L.t("Ссылка на плейлист (M3U, M3U8, XSPF)"))); box.addView(urlEt)
+        box.addView(label(L.t("Программа передач (XMLTV или .gz, несколько — через запятую)"))); box.addView(epgEt)
+
+        showOverlayDialog(L.t("Изменить плейлист"), box, 0, false, 640, false,
+            L.t("Сохранить") to {
+                val name = nameEt.text.toString().trim()
+                val url = urlEt.text.toString().trim()
+                val epg = epgEt.text.toString().trim()
+                if (url.isEmpty() || !DeviceLink.validUrl(url) && !url.startsWith("local")) {
+                    toast(L.t("Ссылка должна начинаться с http:// или https://"))
+                    urlEt.requestFocus()
+                    return@to
+                }
+                val wasCurrent = srv.pl in selectedList()
+                if (url != srv.pl) {
+                    // Меняем адрес во всех списках и удаляем кэш старого плейлиста.
+                    val ed = prefs.edit()
+                    ed.putString("selected_playlists", (prefs.getString("selected_playlists", "") ?: "").replace(srv.pl, url))
+                    ed.putString("pl", (prefs.getString("pl", "") ?: "").replace(srv.pl, url))
+                    val names = (prefs.getString("plnames", "") ?: "")
+                        .split("\n").map { if (it.substringBefore("\t") == srv.pl) url + "\t" + it.substringAfter("\t", "") else it }
+                        .filter { it.isNotEmpty() }.joinToString("\n")
+                    ed.putString("plnames", names)
+                    plOrder = plOrder.map { if (it == srv.pl) url else it }
+                    ed.putString("plorder", plOrder.joinToString("\n"))
+                    ed.apply()
+                    Repository.deletePlaylistCache(filesDir, srv.pl)
+                    if (wasCurrent) { etPl.setText(url); closePanels(); loadAll(false) }
+                }
+                savePlaylist(name, url, epg)
+                pushDeviceAsync()
+                closeAppDlg()
+                showPlaylistsDialog(idx.coerceAtMost(maxOf(allPlaylists().size - 1, 0)).coerceAtLeast(0))
+            },
+            L.t("Отмена") to { showPlaylistsDialog(idx) }
         )
     }
 

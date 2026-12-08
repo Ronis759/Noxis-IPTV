@@ -144,5 +144,10 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
             pl.startsWith("local:") -> File(dir, "local_" + pl.removePrefix("local:") + ".m3u")
             else -> File(dir, "pl_" + Integer.toHexString(pl.hashCode()) + ".m3u")
         }
+
+        /** Удалить сохранённую копию плейлиста, чтобы он больше не подхватывался из кэша. */
+        fun deletePlaylistCache(dir: File, pl: String) {
+            try { playlistFile(dir, pl).delete() } catch (e: Exception) { }
+        }
     }
 }
