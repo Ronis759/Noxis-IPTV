@@ -3704,7 +3704,7 @@ class MainActivity : Activity() {
         var firstBtn: Button? = null
         for ((label, act) in buttons) {
             val b = if (siteStyle) {
-                // Компактная кнопка в стиле сайта: по ширине текста, не на всю карточку.
+                // Компактная кнопка в стиле сайта.
                 tvButton(label).apply {
                     textSize = 14f
                     minHeight = dp(40); minimumHeight = dp(40)
@@ -3723,7 +3723,8 @@ class MainActivity : Activity() {
             }
             b.setOnClickListener { act() }
             card.addView(b, if (siteStyle)
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10); gravity = Gravity.CENTER_HORIZONTAL }
+                // Одинаковая ширина: все кнопки сайт-стиля на всю карточку.
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
             else
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             nav.add(b)
