@@ -3417,9 +3417,13 @@ class MainActivity : Activity() {
     private fun showPlaylistManager(focusIdx: Int = -1) {
         plOrder = allPlaylists().map { it.pl }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
+        val scroll = ScrollView(this).apply {
+            isFocusable = false
+            isFillViewport = true
+            addView(box)
+        }
         var rows = listOf<Server>()
-        // Кнопки строк, чтобы после перерисовки вернуть фокус на ту же позицию.
+        // Кнопки строк, чтобы после перерисовки вернуть фокус на ту же позицию (2 кнопки на строку).
         val rowButtons = ArrayList<Button>()
 
         fun render(sel: Int) {
@@ -3437,10 +3441,11 @@ class MainActivity : Activity() {
             rows.forEachIndexed { i, srv ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(dp(4), dp(5), dp(4), dp(5))
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
                     gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(52))
                 }
-                // Название и под ним ссылка — во второй строке, мелким шрифтом.
+                // Название и под ним ссылка — слева; справа две компактные кнопки.
                 val info = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -3456,36 +3461,13 @@ class MainActivity : Activity() {
                     ellipsize = TextUtils.TruncateAt.MIDDLE
                 })
                 fun mini(t: String): Button = tvButton(t).apply {
-                    textSize = 13f; minWidth = dp(46); minimumWidth = dp(46)
+                    textSize = 12f; minWidth = dp(76); minimumWidth = dp(76)
                     minHeight = dp(40); minimumHeight = dp(40)
                     setPadding(dp(6), dp(2), dp(6), dp(2))
+                    (layoutParams as? LinearLayout.LayoutParams)?.leftMargin = dp(4)
                 }
-                val up = mini("↑"); val down = mini("↓")
-                val open = mini(L.t("Открыть")); val edit = mini(L.t("Изменить")); val del = mini("✕")
-                rowButtons.add(up); rowButtons.add(down); rowButtons.add(open); rowButtons.add(edit); rowButtons.add(del)
-                up.setOnClickListener {
-                    if (i > 0) {
-                        plOrder = plOrder.toMutableList().apply {
-                            val j = indexOf(srv.pl)
-                            if (j > 0) { val t = this[j - 1]; this[j - 1] = this[j]; this[j] = t }
-                        }
-                        prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
-                        render(i - 1)
-                    }
-                }
-                down.setOnClickListener {
-                    if (i < rows.size - 1) {
-                        plOrder = plOrder.toMutableList().apply {
-                            val j = indexOf(srv.pl)
-                            if (j in 0 until size - 1) { val t = this[j + 1]; this[j + 1] = this[j]; this[j] = t }
-                        }
-                        prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
-                        render((i + 1).coerceAtMost(rows.size - 1))
-                    }
-                }
-                open.setOnClickListener {
-                    if (addSource(srv.pl)) { toast(L.t("Плейлист открыт")); closePanels(); loadAll(false) }
-                }
+                val edit = mini(L.t("Изменить")); val del = mini(L.t("Удалить"))
+                rowButtons.add(edit); rowButtons.add(del)
                 edit.setOnClickListener {
                     val et = EditText(this@MainActivity).apply {
                         setText(srv.name); hint = L.t("Название"); setSingleLine(); minHeight = dp(44)
@@ -3524,26 +3506,22 @@ class MainActivity : Activity() {
                         .show()
                 }
                 row.addView(info)
-                row.addView(up); row.addView(down); row.addView(open); row.addView(edit); row.addView(del)
+                row.addView(edit); row.addView(del)
                 box.addView(row)
             }
             // Важно: содержимое окна перерисовано — пересобрать обход пультом, иначе фокус теряется.
             appDlgNavRebuild?.invoke()
-            rowButtons.getOrNull(sel * 5)?.post {
-                if (appDlg != null) rowButtons.getOrNull(sel * 5)?.requestFocus()
+            rowButtons.getOrNull(sel * 2)?.post {
+                if (appDlg != null) rowButtons.getOrNull(sel * 2)?.requestFocus()
             }
         }
 
         render(focusIdx.coerceAtLeast(0))
-        showOverlayDialog(L.t("Менеджер плейлистов"), scroll, 0, true, 620, false,
-            L.t("Добавить плейлист") to {
-                closeAppDlg()
-                showAddPlaylistDialog()
-            },
-            L.t("Обновить плейлист") to {
-                closeAppDlg()
-                if (applySource(true) == 2) closePanels()
-            },
+        // Явная высота списка: без неё ScrollView схлопывается, а кнопки занимают весь экран.
+        val dm = resources.displayMetrics
+        val screenDp = dm.heightPixels / dm.density
+        val listDp = (screenDp * 0.58).toInt().coerceIn(160, 460)
+        showOverlayDialog(L.t("Менеджер плейлистов"), scroll, listDp, true, 720, false,
             L.t("Закрыть") to {
                 prefs.edit().putString("plorder", plOrder.joinToString("\n")).apply()
                 closeAppDlg()
