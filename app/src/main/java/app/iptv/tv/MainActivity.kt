@@ -147,9 +147,9 @@ class MainActivity : Activity() {
 
     private lateinit var tvSrv: TextView
     private lateinit var btOpenPlaylist: Button
-    private lateinit var btFileSrc: Button
-    private lateinit var btUrlSrc: Button
-    private lateinit var btCodeSrc: Button
+    private lateinit var btAddPlaylist: Button
+    private lateinit var btLinkSite: Button
+    private lateinit var btManager: Button
     /** Код передачи с телефона: пока не null — опрашиваем Firebase. */
     @Volatile private var codePollCode: String? = null
     private var codePollStart = 0L
@@ -188,6 +188,12 @@ class MainActivity : Activity() {
     private var urlKbOpen = false
     private var pendingLocalPlaylistName = ""
     private var pendingLocalPlaylistKey = ""
+    /** Форма «Новый плейлист»: выбранный файл и поле, куда подставить имя файла. */
+    private var addFormFileKey = ""
+    private var addFormFileName: EditText? = null
+    private var addFormFileHint: TextView? = null
+    /** Порядок плейлистов в менеджере: ключи через перевод строки. */
+    private var plOrder: List<String> = emptyList()
     /** Подключённые источники (для списка групп) и раскрытые в нём источники. */
     private var sources: List<Source> = emptyList()
     private var multiSrc = false
@@ -574,6 +580,7 @@ class MainActivity : Activity() {
         ctype = prefs.getString("ct", "flussonic") ?: "flussonic"
         sortMode = prefs.getString("sort", "list") ?: "list"
         customOrder = (prefs.getString("order", "") ?: "").split("\n").filter { it.isNotEmpty() }.toMutableList()
+        plOrder = (prefs.getString("plorder", "") ?: "").split("\n").filter { it.isNotEmpty() }
         // по умолчанию — сетевой плейлист, а не локальный файл
         if (prefs.getString("pl", "") == "local" && getString(R.string.default_playlist).isNotEmpty())
             prefs.edit().putString("pl", getString(R.string.default_playlist)).putString("epg", getString(R.string.default_epg)).apply()
@@ -1361,14 +1368,17 @@ class MainActivity : Activity() {
             textSize = 18f; setTextColor(Color.WHITE); setPadding(dp(2), 0, 0, dp(2))
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
-        btFileSrc = small(tvButton(L.t("Добавить из файла (M3U)"))).apply {
-            setOnClickListener { pickLocalPlaylist() }
+        // Вторая кнопка: одна форма — ссылка, файл с устройства и программа передач.
+        btAddPlaylist = small(tvButton(L.t("Добавить плейлист"))).apply {
+            setOnClickListener { showAddPlaylistDialog() }
         }
-        btUrlSrc = small(tvButton(L.t("Добавить по ссылке (до 10)"))).apply {
-            setOnClickListener { showUrlsDialog() }
-        }
-        btCodeSrc = small(tvButton(L.t("Добавить по коду"))).apply {
+        // Третья кнопка: привязка телевизора к сайту (бывшая «Добавить по коду»).
+        btLinkSite = small(tvButton(L.t("Привязать устройство к сайту"))).apply {
             setOnClickListener { showCodeDialog() }
+        }
+        // Четвёртая кнопка: менеджер всех добавленных плейлистов.
+        btManager = small(tvButton(L.t("Менеджер плейлистов"))).apply {
+            setOnClickListener { showPlaylistManager() }
         }
         // яркая кнопка: сразу подключает открытый плейлист публичных каналов
         btOpenPlaylist = small(tvButton(L.t("Добавить открытый плейлист"))).apply {
@@ -1679,7 +1689,9 @@ class MainActivity : Activity() {
             addView(label(L.t("Текущий источник"))); addView(tvSrv)
             addView(label(L.t("Добавить источник")))
             addView(btOpenPlaylist)
-            addView(btCodeSrc); addView(btFileSrc); addView(btUrlSrc)
+            addView(btAddPlaylist)
+            addView(btLinkSite)
+            addView(btManager)
             addView(tvLink)
             addView(View(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
@@ -3327,6 +3339,172 @@ class MainActivity : Activity() {
         pickFile()
     }
 
+    /** Форма «Новый плейлист»: ссылка, файл с устройства и программа передач в одном окне. */
+    private fun showAddPlaylistDialog() {
+        addFormFileKey = ""
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun label(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setTextColor(Theme.gray); setPadding(dp(2), dp(8), 0, dp(3))
+        }
+        fun field(hint: String): EditText = EditText(this).apply {
+            this.hint = hint; setSingleLine()
+            isFocusable = true; isFocusableInTouchMode = true; isClickable = true
+            minHeight = dp(44); minimumHeight = dp(44)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE; cornerRadius = dp(10).toFloat()
+                setColor(Glass.overWhite(Theme.deep, 0x08)); setStroke(dp(1), Theme.cardStroke)
+            }
+            setTextColor(Color.WHITE)
+        }
+
+        val nameEt = field(L.t("Название"))
+        val urlEt = field(L.t("Ссылка на плейлист (M3U, M3U8, XSPF)"))
+        val epgEt = field(L.t("Программа передач (XMLTV или .gz, несколько — через запятую)"))
+        val fileBtn = tvButton(L.t("Файл с устройства…")).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(44); minimumHeight = dp(44)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
+        val fileHint = TextView(this).apply {
+            text = L.t("или выберите файл M3U на телефоне, планшете, приставке")
+            textSize = 12f; setTextColor(Theme.gray); setPadding(dp(2), dp(6), 0, dp(4))
+        }
+        addFormFileHint = fileHint
+
+        box.addView(label(L.t("Название"))); box.addView(nameEt)
+        box.addView(label(L.t("Ссылка на плейлист (M3U, M3U8, XSPF)"))); box.addView(urlEt)
+        box.addView(fileBtn); box.addView(fileHint)
+        box.addView(label(L.t("Программа передач (XMLTV или .gz, несколько — через запятую). Пусто — из плейлиста"))); box.addView(epgEt)
+
+        fileBtn.setOnClickListener {
+            pendingLocalPlaylistName = ""
+            pendingLocalPlaylistKey = "local:" + System.currentTimeMillis().toString(36)
+            addFormFileKey = pendingLocalPlaylistKey
+            addFormFileName = nameEt
+            pickFile()
+        }
+
+        showOverlayDialog(L.t("Новый плейлист"), box, 0, true, 620, false,
+            L.t("Сохранить и открыть") to {
+                val name = nameEt.text.toString().trim()
+                val url = urlEt.text.toString().trim()
+                val epg = epgEt.text.toString().trim()
+                val local = addFormFileKey.isNotEmpty()
+                if (!local && url.isEmpty()) {
+                    toast(L.t("Укажите ссылку или выберите файл"))
+                    showAddPlaylistDialog()
+                    return@to
+                }
+                if (!local && !DeviceLink.validUrl(url)) {
+                    toast(L.t("Ссылка должна начинаться с http:// или https://"))
+                    showAddPlaylistDialog()
+                    return@to
+                }
+                val key = if (local) addFormFileKey else url
+                addFormFileKey = ""
+                addFormFileName = null; addFormFileHint = null
+                savePlaylist(name.ifEmpty { if (local) L.t("Локальный файл") else Iptv.hostOf(url) }, key, epg)
+                if (addSource(key)) {
+                    toast(L.t("Плейлист добавлен"))
+                    closePanels(); loadAll(false)
+                }
+            },
+            L.t("Отмена") to { addFormFileKey = ""; addFormFileName = null; addFormFileHint = null }
+        )
+    }
+
+    /** Менеджер плейлистов: порядок (↑/↓), открытие, переименование и удаление с подтверждением. */
+    private fun showPlaylistManager(focusIdx: Int = -1) {
+        plOrder = savedPlaylists().map { it.pl }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
+        var rows = listOf<Server>()
+
+        fun render(sel: Int = -1) {
+            box.removeAllViews()
+            rows = savedPlaylists().sortedBy { plOrder.indexOf(it.pl).let { i -> if (i < 0) plOrder.size else i } }
+            if (rows.isEmpty()) {
+                box.addView(TextView(this).apply {
+                    text = L.t("Плейлистов пока нет. Добавьте их кнопкой «Добавить плейлист».")
+                    textSize = 14f; setTextColor(Theme.gray); setPadding(dp(4), dp(16), dp(4), dp(16))
+                })
+                return
+            }
+            rows.forEachIndexed { i, srv ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(4), dp(5), dp(4), dp(5))
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val name = TextView(this).apply {
+                    text = srv.name.ifBlank { sourceName(srv.pl) }
+                    textSize = 14f; setTextColor(Color.WHITE); maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                fun mini(t: String): Button = tvButton(t).apply {
+                    textSize = 13f; minWidth = dp(46); minimumWidth = dp(46)
+                    minHeight = dp(40); minimumHeight = dp(40)
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                }
+                val up = mini("↑"); val down = mini("↓")
+                val open = mini(L.t("Открыть")); val edit = mini(L.t("Изменить")); val del = mini("✕")
+                up.setOnClickListener {
+                    if (i > 0) { plOrder = plOrder.toMutableList().apply { val j = indexOf(srv.pl); if (j > 0) { val t = this[j - 1]; this[j - 1] = this[j]; this[j] = t } }; render(i - 1) }
+                }
+                down.setOnClickListener {
+                    if (i < rows.size - 1) { plOrder = plOrder.toMutableList().apply { val j = indexOf(srv.pl); if (j in 0 until size - 1) { val t = this[j + 1]; this[j + 1] = this[j]; this[j] = t } }; render(i + 1) }
+                }
+                open.setOnClickListener {
+                    if (addSource(srv.pl)) { toast(L.t("Плейлист открыт")); closePanels(); loadAll(false) }
+                }
+                edit.setOnClickListener {
+                    val et = EditText(this@MainActivity).apply {
+                        setText(srv.name); hint = L.t("Название"); setSingleLine(); minHeight = dp(44)
+                    }
+                    showOverlayDialog(L.t("Переименовать плейлист"), et, 0, true, 520, false,
+                        L.t("Сохранить") to {
+                            savePlaylist(et.text.toString().trim().ifBlank { sourceName(srv.pl) }, srv.pl, srv.epg)
+                            render(i)
+                        },
+                        L.t("Отмена") to { render(i) }
+                    )
+                }
+                del.setOnClickListener {
+                    android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
+                        .setTitle(L.t("Удалить плейлист?"))
+                        .setMessage(L.f("«{0}» будет удалён из списка.", srv.name.ifBlank { sourceName(srv.pl) }))
+                        .setPositiveButton(L.t("Удалить")) { _, _ ->
+                            val cur = selectedList().filter { it != srv.pl }
+                            val ed = prefs.edit()
+                            ed.putString("selected_playlists", cur.joinToString("\n"))
+                            ed.putString("pl", cur.joinToString("\n"))
+                            plOrder = plOrder.filter { it != srv.pl }
+                            ed.putString("plorder", plOrder.joinToString("\n"))
+                            val kept = savedPlaylists().filter { it.pl != srv.pl }
+                            ed.putString("saved_playlists", kept.joinToString("\n") {
+                                listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
+                            })
+                            ed.apply()
+                            etPl.setText(cur.joinToString("\n"))
+                            render()
+                        }
+                        .setNegativeButton(L.t("Отмена"), null)
+                        .show()
+                }
+                row.addView(name)
+                row.addView(up); row.addView(down); row.addView(open); row.addView(edit); row.addView(del)
+                box.addView(row)
+            }
+        }
+        render(focusIdx)
+        showOverlayDialog(L.t("Менеджер плейлистов"), scroll, 0, true, 620, false,
+            L.t("Закрыть") to { plOrder = savedPlaylists().map { it.pl } }
+        )
+    }
+
     /* ---------- собственные окна (источники) ---------- */
 
     /**
@@ -4538,14 +4716,24 @@ class MainActivity : Activity() {
                     val key = pendingLocalPlaylistKey.ifEmpty { "local" }
                     pendingLocalPlaylistName = ""; pendingLocalPlaylistKey = ""
                     val isPlaylist = repo.importText(t, key)
+                    val fromForm = key == addFormFileKey
+                    val file = u.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.substringBeforeLast('.')
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         if (isPlaylist) {
-                            val file = u.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.substringBeforeLast('.')
-                            savePlaylist(file?.takeIf { it.isNotBlank() } ?: L.t("Локальный файл"), key, "")
-                            if (addSource(key)) { toast(L.t("Плейлист добавлен")); closePanels(); loadAll(false) }
+                            if (fromForm) {
+                                // Форма «Новый плейлист» сама сохранит файл по кнопке «Сохранить и открыть».
+                                val shown = file?.takeIf { it.isNotBlank() } ?: L.t("Локальный файл")
+                                addFormFileName?.let { if (it.text.toString().isBlank()) it.setText(shown) }
+                                addFormFileHint?.text = L.f("Файл выбран: {0}", shown)
+                                toast(L.t("Файл выбран. Нажмите «Сохранить и открыть»."))
+                            } else {
+                                savePlaylist(file?.takeIf { it.isNotBlank() } ?: L.t("Локальный файл"), key, "")
+                                if (addSource(key)) { toast(L.t("Плейлист добавлен")); closePanels(); loadAll(false) }
+                            }
                         } else {
                             toast(L.t("Файл не похож на плейлист M3U"))
+                            if (fromForm) { addFormFileKey = ""; addFormFileName = null; addFormFileHint = null }
                         }
                     }
                 } catch (e: TooBigException) {
@@ -4633,6 +4821,7 @@ class MainActivity : Activity() {
         groups = ch.map { it.group }.distinct()
         // источники для списка групп: только те, у которых есть каналы
         val keys = ch.map { it.src }.filter { it.isNotEmpty() }.distinct()
+            .sortedBy { plOrder.indexOf(it).let { i -> if (i < 0) plOrder.size else i } }
         sources = keys.map { k ->
             val n = ch.firstOrNull { it.src == k }?.srcName?.takeIf { it.isNotBlank() } ?: sourceName(k)
             Source(k, n)
