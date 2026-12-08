@@ -4094,11 +4094,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /** Отключить телевизор от сайта: плейлисты остаются, синхронизация выключается. */
+    /**
+     * Отключить телевизор от сайта: синхронизация выключается, но ветка устройства в облаке
+     * (клиент, имя и плейлисты) остаётся — её удаление раньше теряло привязку и список с сайта.
+     */
     private fun unlinkDevice() {
-        val id = prefs.getString("devlinked", "") ?: ""
-        if (id.isNotEmpty()) Thread { DeviceLink.removeDevice(id) }.start()
-        prefs.edit().remove("devlinked").remove("devrev").apply()
+        prefs.edit().remove("devlinked").remove("devrev").remove("devsig").apply()
         ui.removeCallbacks(deviceSyncTick)
         closeAppDlg()
         if (::tvLink.isInitialized) tvLink.text = L.t("Не подключено к сайту. «Добавить по коду» — один раз привязать телевизор.")
