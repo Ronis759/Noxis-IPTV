@@ -1486,20 +1486,33 @@ class MainActivity : Activity() {
         }
         btEpgReset = small(tvButton(L.t("Сбросить кэш программы"))).apply {
             setOnClickListener {
-                try {
-                    java.io.File(filesDir, "epg.bin").delete()
-                    java.io.File(filesDir, "epg.bin.tmp").delete()
-                    java.io.File(filesDir, "epg.cache").delete()
-                    java.io.File(filesDir, "epg.cache.tmp").delete()
-                    // Новые файлы — по хэшу адреса (каждый плейлист со своим XMLTV).
-                    filesDir.listFiles { _, n -> n.startsWith("epg_") && (n.endsWith(".bin") || n.endsWith(".cache") || n.endsWith(".tmp")) }
-                        ?.forEach { it.delete() }
-                    prefs.edit().remove("epgsrc").remove("epgtime").apply()
-                    epgUpdatedAt = 0L; epg = emptyMap(); Session.epg = emptyMap()
-                    epgStatus = L.t("кэш сброшен — обновите программу")
-                    refreshEpgStat()
-                    toast(L.t("Кэш программы сброшен"))
-                } catch (e: Exception) { toast(L.t("Не удалось сбросить кэш")) }
+                toast(L.t("Сброс кэша…"))
+                // Удаление файлов и запись настроек — на фоновом потоке: на медленном диске
+                // синхронный IO в UI ведёт к ANR. В UI только обновление состояния.
+                Thread {
+                    try {
+                        java.io.File(filesDir, "epg.bin").delete()
+                        java.io.File(filesDir, "epg.bin.tmp").delete()
+                        java.io.File(filesDir, "epg.cache").delete()
+                        java.io.File(filesDir, "epg.cache.tmp").delete()
+                        // Новые файлы — по хэшу адреса (каждый плейлист со своим XMLTV).
+                        filesDir.listFiles { _, n -> n.startsWith("epg_") && (n.endsWith(".bin") || n.endsWith(".cache") || n.endsWith(".tmp")) }
+                            ?.forEach { it.delete() }
+                        prefs.edit().remove("epgsrc").remove("epgtime").apply()
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            epgUpdatedAt = 0L; epg = emptyMap(); Session.epg = emptyMap()
+                            epgStatus = L.t("кэш сброшен — обновите программу")
+                            refreshEpgStat()
+                            toast(L.t("Кэш программы сброшен"))
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            toast(L.t("Не удалось сбросить кэш"))
+                        }
+                    }
+                }.start()
             }
         }
         // Тип архива по умолчанию: кнопка живой во вкладке «Телепрограмма», под «Режимом загрузки»
