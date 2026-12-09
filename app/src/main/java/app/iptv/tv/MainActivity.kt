@@ -586,7 +586,12 @@ class MainActivity : Activity() {
         }
         panelDim = prefs.getInt("dim", 70).coerceIn(DIM_MIN, 100)
         repo = Repository(this, prefs)
-        updates = UpdateFlow(this, prefs, { toast(it) }) { runOnUiThread { refreshRail(); refreshUpdateUi() } }
+        updates = UpdateFlow(this, prefs, { toast(it) }) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
+                refreshRail(); refreshUpdateUi()
+            }
+        }
         // commit(): при обновлении приложения установчик убивает процесс, и асинхронная запись (apply) может не успеть —
         // из-за этого избранное пропадало после обновления из самого приложения
         favs = PrefSet(prefs.getStringSet("fav", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("fav", HashSet(it)).commit() }
@@ -4308,6 +4313,7 @@ class MainActivity : Activity() {
                 }
                 val changed = try { pullDevice() } catch (e: Exception) { false }
                 if (changed) ui.post {
+                    if (isFinishing || isDestroyed || !isCurrent()) return@post
                     // Сайт отправил пустой список — очищаем каналы и экран, иначе старые каналы остаются.
                     if (selectedList().isEmpty()) {
                         applyChannels(emptyList(), L.t("Плейлисты обновлены с сайта. Источников нет."))
@@ -5502,7 +5508,10 @@ class MainActivity : Activity() {
                 plEpgUrl = epgUrl
                 loadEpgNow(channels, epgUrl, force, tz, gen)
             } catch (e: Exception) {
-                runOnUiThread { if (gen == loadGen && chans.isEmpty()) { toast(L.t("Ошибка: ") + Iptv.safeMsg(e)); openSetup() } }
+                runOnUiThread {
+                    if (gen != loadGen || isFinishing || isDestroyed || !isCurrent() || chans.isNotEmpty()) return@runOnUiThread
+                    toast(L.t("Ошибка: ") + Iptv.safeMsg(e)); openSetup()
+                }
             }
         }.start()
     }
@@ -5533,6 +5542,7 @@ class MainActivity : Activity() {
         repo.loadEpg(epgSources(chs, plEpg), force, tz, object : EpgListener {
             override fun onNoUrl() {
                 runOnUiThread {
+                    if (isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
                     epgStatus = L.t("адрес не указан")
                     if (!silent) toast(L.t("В плейлисте нет адреса программы передач (url-tvg) — его можно указать в настройках"))
                 }
@@ -5541,7 +5551,7 @@ class MainActivity : Activity() {
             override fun onEpg(eids: List<String>, map: Map<String, List<Prog>>, matched: Int) {
                 val total = map.values.sumOf { it.size }
                 runOnUiThread {
-                    if (gen != loadGen) return@runOnUiThread
+                    if (gen != loadGen || isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
                     epg = map
                     Session.epg = map
                     epgUpdatedAt = System.currentTimeMillis() / 1000
@@ -5560,7 +5570,7 @@ class MainActivity : Activity() {
 
             override fun onError(e: Throwable) {
                 runOnUiThread {
-                    if (gen != loadGen) return@runOnUiThread
+                    if (gen != loadGen || isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
                     // тихое обновление не трогает уже показанную программу и ничего не сообщает
                     if (silent && epg.isNotEmpty()) return@runOnUiThread
                     epgStatus = L.t("ошибка: ") + Iptv.safeMsg(e) + (if (e.message?.contains("403") == true) L.t(" — сервер отклонил запрос; проверьте ссылку в браузере или задайте User-Agent в настройках") else "")
