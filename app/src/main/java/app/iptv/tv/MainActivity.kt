@@ -5978,10 +5978,14 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         started = false
-        ui.removeCallbacks(epgTick)
-        ui.removeCallbacks(remTick)
         saveArcPos()
-        ui.removeCallbacks(retryRun); ui.removeCallbacks(stallRun)
+        // Удаляем ВСЕ отложенные задачи: Runnable'ы ссылаются на Activity, а между onStop и
+        // onDestroy она может долго висеть в памяти (утечка). Список задач, которые должны
+        // продолжиться (эпг, напоминания, синхронизация, повтор потока), onStart/onResume
+        // перепланируют заново. Исключение — ввод кода привязки: пользователь уходит в браузер
+        // вводить код, поэтому его опрос должен продолжиться и после сворачивания приложения.
+        ui.removeCallbacksAndMessages(null)
+        if (codePollCode != null) ui.postDelayed(codeTick, 0)
         player.playWhenReady = false
     }
     override fun onStart() {
