@@ -319,8 +319,21 @@ object DeviceLink {
     /** Ответ сервера или исключение Missing при 404. */
     private class Missing : Exception()
 
+    /**
+     * Маскирует код привязки и ID устройства в URL: они не должны попадать в сообщения об ошибках
+     * и логи (например, при сетевом сбое в стеке исключения виден полный адрес запроса).
+     */
+    internal fun redactUrl(url: String): String =
+        url.replace(Regex("/(pair|devices)/[A-Z0-9]{6,16}"), "/$1/[REDACTED]")
+
     private fun request(u: String, method: String, body: ByteArray?): String {
-        val c = URL(if (body == null) u else "$u?print=silent").openConnection() as HttpURLConnection
+        val url = if (body == null) u else "$u?print=silent"
+        val c = try {
+            URL(url).openConnection() as HttpURLConnection
+        } catch (e: Exception) {
+            // Исключение от java.net.URL может содержать весь адрес с кодом/ID — не пропускаем его наружу.
+            throw LinkError(L.t("Нет связи с облаком. Проверьте интернет. (") + redactUrl(url) + ")")
+        }
         c.requestMethod = method
         c.connectTimeout = 15000
         c.readTimeout = 40000
@@ -336,13 +349,13 @@ object DeviceLink {
             }
             val rc = c.responseCode
             if (rc == 404) throw Missing()
-            if (rc !in 200..299) throw LinkError(L.f("Облако ответило ошибкой (код {0})", rc) + reason(c))
+            if (rc !in 200..299) throw LinkError(L.f("Облако ответило ошибкой (код {0})", rc) + " (" + redactUrl(url) + ")" + reason(c))
             if (method == "GET") return Iptv.text(c.inputStream.use { Iptv.readLimited(it, MAX_BYTES) })
             return ""
         } catch (e: TooBigException) {
             throw LinkError(L.t("Данные с сервера слишком большие"))
         } catch (e: IOException) {
-            throw LinkError(L.t("Нет связи с облаком. Проверьте интернет."))
+            throw LinkError(L.t("Нет связи с облаком. Проверьте интернет. (") + redactUrl(url) + ")")
         } finally {
             c.disconnect()
         }

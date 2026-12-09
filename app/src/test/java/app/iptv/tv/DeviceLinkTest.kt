@@ -88,6 +88,15 @@ class DeviceLinkTest {
         assertEquals(items, device.items)
     }
 
+    @Test fun redact_url_hides_pair_code_and_device_id() {
+        val pair = DeviceLink.pairUrl("AB3K9Z")
+        val device = DeviceLink.deviceUrl(testId)
+        assertTrue(DeviceLink.redactUrl(pair).endsWith("/pair/[REDACTED].json"))
+        assertTrue(DeviceLink.redactUrl(device).endsWith("/devices/[REDACTED].json"))
+        assertFalse(DeviceLink.redactUrl(pair).contains("AB3K9Z"))
+        assertFalse(DeviceLink.redactUrl(device).contains(testId))
+    }
+
     @Test fun json_str_parses_escapes() {
         // Имя с экранированными кавычками, слешем, \n, \t и \uXXXX должно разбираться корректно.
         // Данные `data` — base64 (без спецсимволов), поэтому достаточно проверить поле name.
