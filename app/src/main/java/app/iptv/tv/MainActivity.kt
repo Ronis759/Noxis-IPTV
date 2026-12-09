@@ -394,7 +394,11 @@ class MainActivity : Activity() {
     private val maxRetries = 5
     private val retryRun = Runnable { if (lastUrl.isNotEmpty()) playUrl(lastUrl, retryHls) }
     private val stallRun = Runnable {
-        if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && !scheduleRetry()) toast(L.t("Поток не отвечает"))
+        if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && !scheduleRetry()) {
+            toast(L.t("Поток не отвечает"))
+            // ТЕСТОВАЯ СБОРКА: поток может «висеть» в буферизации без ошибки — показываем диагностику и здесь.
+            showPlayerDiagnostic(player.playerError, lastUrl)
+        }
     }
     private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock() }
     // пока виден инфобар в архиве / при перемотке — полоса прогресса следует за позицией воспроизведения
@@ -3075,6 +3079,11 @@ class MainActivity : Activity() {
         if (arch != null && startPos > 0) player.setMediaItem(mi.build(), startPos) else player.setMediaItem(mi.build())
         player.prepare()
         player.playWhenReady = true
+        // ТЕСТОВАЯ СБОРКА: сторож зависания ставится на каждый запуск потока.
+        // Раньше он ставился только при переходе в BUFFERING: при переключении с нерабочего канала
+        // на нерабочий состояние уже BUFFERING, событие не приходило, и сторож больше не срабатывал.
+        ui.removeCallbacks(stallRun)
+        ui.postDelayed(stallRun, 20000)
     }
 
     /** Новое воспроизведение: сбрасывает отложенные повторы и состояние восстановления. */
@@ -5004,30 +5013,159 @@ class MainActivity : Activity() {
     }
 
     /**
-     * ТЕСТОВАЯ СБОРКА: подробности ошибки воспроизведения, чтобы пользователь мог прислать их с форума.
-     * Показывается только после того, как исчерпаны все повторы подключения.
+     * ТЕСТОВАЯ СБОРКА: подробности ошибки или зависания воспроизведения, чтобы пользователь
+     * мог прислать их с форума. Дополнительно сама проверяет ссылку тем же способом, что и плеер.
+     * [error] = null, если поток завис в буферизации без ошибки.
      */
-    private fun showPlayerDiagnostic(error: PlaybackException, url: String) {
+    private fun showPlayerDiagnostic(error: PlaybackException?, url: String) {
         if (isFinishing || isDestroyed || !isCurrent()) return
-        val cause = error.cause
-        // В URLs провайдеров часто бывает токен — прячем только его значение, сам адрес оставляем.
-        val safeUrl = url.replace(Regex("([?&](?:token|t|key|hash|auth)=)[^&]+", RegexOption.IGNORE_CASE), "$1***")
-        val text = buildString {
-            appendLine("Код ошибки: ${error.errorCodeName} (${error.errorCode})")
-            appendLine("Сообщение: ${error.message ?: "—"}")
-            appendLine("Причина: ${cause?.javaClass?.simpleName}: ${cause?.message ?: "—"}")
+        val safeUrl = maskUrl(url)
+        val head = buildString {
+            appendLine("Версия: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Ошибка: " + (error?.let { "${it.errorCodeName} (${it.errorCode})" } ?: "нет — поток завис в буферизации"))
+            if (error != null) {
+                appendLine("Сообщение: ${error.message ?: "—"}")
+                appendLine("Причина: ${error.cause?.javaClass?.simpleName}: ${error.cause?.message ?: "—"}")
+            }
+            appendLine("Состояние плеера: ${playerStateName()}")
             appendLine("Адрес: $safeUrl")
-            appendLine("HLS-фолбэк: $triedHls; поток работает: $readyMode; архив: ${arch != null}")
+            appendLine("HLS-фолбэк: $triedHls; поток работал: $readyMode; архив: ${arch != null}; повторов: $retries")
+            val tracks = trackInfo()
+            if (tracks.isNotEmpty()) append(tracks)
         }
-        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
-            .setTitle(L.t("Диагностика воспроизведения"))
-            .setMessage(text)
-            .setPositiveButton("Копировать", { _, _ ->
-                copyCode(text)
-                toast(L.t("Данные скопированы"))
-            })
-            .setNegativeButton("OK", null)
-            .show()
+        // Проверка ссылки — в фоне: сеть может отвечать медленно.
+        Thread {
+            val probe = probeUrl(url)
+            ui.post {
+                if (isFinishing || isDestroyed || !isCurrent()) return@post
+                val text = head + probe
+                android.app.AlertDialog.Builder(this, R.style.GlassDialog)
+                    .setTitle(L.t("Диагностика воспроизведения"))
+                    .setMessage(text)
+                    .setPositiveButton("Копировать", { _, _ ->
+                        copyCode(text)
+                        toast(L.t("Данные скопированы"))
+                    })
+                    .setNegativeButton("OK", null)
+                    .show()
+            }
+        }.apply { isDaemon = true; name = "diag-probe" }.start()
+    }
+
+    /** Состояние плеера одной строкой. */
+    private fun playerStateName(): String {
+        val st = when (player.playbackState) {
+            Player.STATE_IDLE -> "IDLE"
+            Player.STATE_BUFFERING -> "BUFFERING"
+            Player.STATE_READY -> "READY"
+            Player.STATE_ENDED -> "ENDED"
+            else -> "?"
+        }
+        return "$st · playWhenReady=${player.playWhenReady} · позиция=${player.currentPosition} · " +
+            "буфер=${player.bufferedPosition} · длительность=${player.duration}"
+    }
+
+    /** Уже распознанные дорожки потока (кодек, разрешение) — для сравнения рабочего и нерабочего канала. */
+    private fun trackInfo(): String {
+        val sb = StringBuilder()
+        try {
+            for (g in player.currentTracks.groups) for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                val kind = when (g.type) {
+                    androidx.media3.common.C.TRACK_TYPE_VIDEO -> "Видео"
+                    androidx.media3.common.C.TRACK_TYPE_AUDIO -> "Аудио"
+                    else -> "Дорожка"
+                }
+                sb.append(kind).append(": ").append(f.sampleMimeType ?: "?")
+                if (f.width > 0) sb.append(" · ").append(f.width).append('x').append(f.height)
+                if (f.channelCount > 0) sb.append(" · каналов: ").append(f.channelCount)
+                sb.append('\n')
+            }
+        } catch (_: Throwable) { }
+        return sb.toString()
+    }
+
+    /** Прячет логин/пароль и токены из адреса, чтобы его можно было безопасно опубликовать. */
+    private fun maskUrl(u: String): String {
+        var s = u.replace(
+            Regex("([?&](?:token|t|key|hash|auth|password|pass|username|user)=)[^&]+", RegexOption.IGNORE_CASE),
+            "$1***"
+        )
+        // Xtream/Flussonic: /live/логин/пароль/… или /user/пароль/…
+        s = s.replace(Regex("(/(?:live|user|play|hls|m3u8?)/)[^/?#]+/[^/?#]+/", RegexOption.IGNORE_CASE), "$1***/***/")
+        return s
+    }
+
+    /**
+     * ТЕСТОВАЯ СБОРКА: открывает ссылку обычным HTTP-запросом с тем же User-Agent и возвращает отчёт:
+     * код ответа, редиректы, тип содержимого, начало ответа. Так видно, сервер ли блокирует поток,
+     * куда ведёт редирект и отдаётся ли плейлист/видео вообще.
+     */
+    private fun probeUrl(url: String): String {
+        return try {
+        val ua = Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }
+        var link = java.net.URL(url)
+        val out = StringBuilder()
+        var redirects = 0
+        var downgrade = false
+        while (true) {
+            val conn = link.openConnection() as? java.net.HttpURLConnection
+                ?: return "Проверка ссылки: это не HTTP-адрес\n"
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.setRequestProperty("User-Agent", ua)
+            conn.setRequestProperty("Accept", "*/*")
+            val code = try {
+                conn.responseCode
+            } catch (e: Throwable) {
+                conn.disconnect()
+                return "Проверка ссылки: ошибка ${e.javaClass.simpleName}: ${e.message ?: "—"}\n"
+            }
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location").orEmpty()
+                out.append("Редирект: ").append(code).append(" → ").append(if (loc.isEmpty()) "—" else loc).append('\n')
+                conn.disconnect()
+                if (loc.isEmpty() || redirects >= 5) break
+                val next = java.net.URL(link, loc)
+                if (link.protocol == "https" && next.protocol == "http") downgrade = true
+                link = next
+                redirects++
+                continue
+            }
+            out.append("Проверка ссылки: HTTP ").append(code).append('\n')
+            out.append("Тип ответа: ").append(conn.contentType ?: "—").append('\n')
+            conn.getHeaderField("Content-Length")?.let { out.append("Размер: ").append(it).append('\n') }
+            conn.getHeaderField("Server")?.let { out.append("Сервер: ").append(it).append('\n') }
+            val ins = try { if (code in 200..299) conn.inputStream else conn.errorStream } catch (_: Throwable) { null }
+            if (ins != null) {
+                val buf = ByteArray(512)
+                var n = 0
+                try { n = ins.read(buf) } catch (_: Throwable) { }
+                try { ins.close() } catch (_: Throwable) { }
+                if (n > 0) {
+                    val bytes = buf.copyOf(n)
+                    val text = String(bytes, Charsets.UTF_8)
+                    val printable = text.count { it.code in 32..126 || it == '\n' || it == '\r' || it == '\t' }
+                    out.append("Начало ответа:\n")
+                    if (printable >= text.length * 8 / 10) {
+                        out.append(text.take(400).replace("\r", ""))
+                    } else {
+                        out.append("двоичные данные; первые байты: ")
+                        out.append(bytes.take(8).joinToString(" ") { String.format("%02X", it.toInt() and 0xff) })
+                        if ((bytes[0].toInt() and 0xff) == 0x47) out.append(" (похоже на MPEG-TS)")
+                    }
+                    out.append('\n')
+                }
+            }
+            conn.disconnect()
+            break
+        }
+        if (downgrade) out.append("ВНИМАНИЕ: редирект https → http (плеер такой сейчас не проходит)\n")
+        out.toString()
+        } catch (e: Throwable) {
+            "Проверка ссылки: ошибка ${e.javaClass.simpleName}: ${e.message ?: "—"}\n"
+        }
     }
 
     /** Показывает результат окном: путь к файлу должен быть виден, пока его не прочитают. Вызывать из потока интерфейса. */
