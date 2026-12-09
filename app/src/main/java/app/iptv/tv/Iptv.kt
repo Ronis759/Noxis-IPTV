@@ -429,13 +429,16 @@ object Iptv {
      * [parser] — разборщик XML (по умолчанию android.util.Xml; тесты передают kxml2, доступный в JVM).
      */
     fun parseEpg(f: File, tz: Int, chans: List<Channel>?, profile: EpgProfile? = null, parser: () -> XmlPullParser = { Xml.newPullParser() }): Epg {
-        val raw = BufferedInputStream(FileInputStream(f), 65536)
-        raw.mark(2)
-        val b0 = raw.read()
-        val b1 = raw.read()
-        raw.reset()
-        val inp: InputStream = if (b0 == 0x1f && b1 == 0x8b) GZIPInputStream(raw, 65536) else raw
-        return inp.use { parseEpgStream(it, tz, chans, profile, parser) }
+        // Всё чтение — внутри use: если исключение случится между созданием потока и inp.use,
+        // BufferedInputStream всё равно закроется (иначе оставался открытый файловый дескриптор).
+        return BufferedInputStream(FileInputStream(f), 65536).use { raw ->
+            raw.mark(2)
+            val b0 = raw.read()
+            val b1 = raw.read()
+            raw.reset()
+            val inp: InputStream = if (b0 == 0x1f && b1 == 0x8b) GZIPInputStream(raw, 65536) else raw
+            inp.use { parseEpgStream(it, tz, chans, profile, parser) }
+        }
     }
 
     /** Текст элемента до закрывающего тега; при ошибке атрибутов — без них. */
