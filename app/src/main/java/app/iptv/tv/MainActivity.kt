@@ -2413,7 +2413,11 @@ class MainActivity : Activity() {
      */
     private fun flyAlarm(pos: Int) {
         val row = progList.getChildAt(pos - progList.firstVisiblePosition) ?: return
-        val mark = (row as? LinearLayout)?.getChildAt(3) as? TextView ?: return
+        // Строка списка может быть ещё не достроена адаптером: getChildAt(3) без проверки
+        // числа детей бросает IndexOutOfBoundsException и роняет приложение.
+        val layout = row as? LinearLayout ?: return
+        if (layout.childCount <= 3) return
+        val mark = layout.getChildAt(3) as? TextView ?: return
         if (mark.visibility != View.VISIBLE) return
         val markLoc = IntArray(2).also { mark.getLocationOnScreen(it) }
         val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
