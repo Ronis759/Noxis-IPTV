@@ -416,7 +416,14 @@ class MainActivity : Activity() {
     private fun now() = System.currentTimeMillis() / 1000
     private fun hm(t: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t * 1000))
     private fun ad(l: ListView) = l.adapter as RowAdapter
-    private fun nowProg(c: Channel): Prog? { val n = now(); return epg[c.eid]?.firstOrNull { it.s <= n && n < it.e } }
+    private fun nowProg(c: Channel): Prog? {
+        // eid пишется в фоне (Repository.loadEpg); берём локальную копию, чтобы не прочитать
+        // разные значения в одной проверке.
+        val eid = c.eid
+        if (eid.isEmpty()) return null
+        val n = now()
+        return epg[eid]?.firstOrNull { it.s <= n && n < it.e }
+    }
 
     /** Язык интерфейса: настройка «Автоматически / Русский / English»; «Автоматически» — по языку системы. */
     override fun attachBaseContext(base: Context) {
@@ -979,10 +986,11 @@ class MainActivity : Activity() {
             val c = guide ?: cur
             if (p != null && c != null) {
                 val n = now()
+                val eid = c.eid   // eid может измениться в фоне — фиксируем его на время обработчика
                 when {
                     p.s > n -> {
                         // на будущую передачу — напоминание; на синтетическую сетку без программы не ставим
-                        if (epg[c.eid].isNullOrEmpty()) toast(L.t("Для текущего канала нет программы передач"))
+                        if (epg[eid].isNullOrEmpty()) toast(L.t("Для текущего канала нет программы передач"))
                         else {
                             val had = hasReminder(c, p)
                             toggleReminder(c, p); renderProgs(p)
@@ -2033,13 +2041,14 @@ class MainActivity : Activity() {
     /** Заполняет плашку данными текущего канала: название, передача, «далее», полоса прогресса. */
     private fun fillHud() {
         val c = cur ?: return
+        val eid = c.eid   // eid может обновиться в фоне — фиксируем копию на время отрисовки
         val a = arch
         val p = a ?: nowProg(c)
         val num = numList().indexOfFirst { it === c }
         hudT.text = (if (num >= 0) "${num + 1}  " else "") + (if (isFav(c)) "★ " else "") + c.name + if (a != null) L.t("  ·  архив") else ""
         Logos.load(hudLogo, c.logo, true)
         hudP.text = if (p != null) "${hm(p.s)}–${hm(p.e)}  ${p.title}" else ""
-        val nx = if (p != null) epg[c.eid]?.firstOrNull { it.s >= p.e } else null
+        val nx = if (p != null) epg[eid]?.firstOrNull { it.s >= p.e } else null
         hudN.text = if (nx != null) L.f("Далее: {0}–{1}  {2}", hm(nx.s), hm(nx.e), nx.title) else ""
         hudN.visibility = if (nx != null) View.VISIBLE else View.GONE
         // полоса прогресса и «ещё N мин» — только для прямого эфира с известной передачей
@@ -2352,7 +2361,8 @@ class MainActivity : Activity() {
         val cal = Calendar.getInstance()
         cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
         val dayStart = cal.timeInMillis / 1000
-        var l = (epg[c.eid] ?: emptyList())
+        val eid = c.eid   // eid может обновиться в фоне — берём копию перед чтением программы
+        var l = (epg[eid] ?: emptyList())
             .filter { it.e > it.s && it.e > lim }
             .sortedBy { it.s }
         // программы передач нет совсем — почасовая сетка на сегодня
@@ -3273,7 +3283,8 @@ class MainActivity : Activity() {
      */
     private fun osdPrograms(c: Channel, base: Prog): List<Prog> {
         val n = now()
-        val l = (epg[c.eid] ?: emptyList())
+        val eid = c.eid   // eid может обновиться в фоне — фиксируем копию
+        val l = (epg[eid] ?: emptyList())
             .filter { it.e > n || Iptv.arcCandidates(c, it.s, it.e, ctype).isNotEmpty() }
             .sortedBy { it.s }
         return if (l.none { it.s == base.s && it.e == base.e }) (l + base).sortedBy { it.s } else l
@@ -4908,7 +4919,8 @@ class MainActivity : Activity() {
     private fun archEnded() {
         val a = arch ?: return
         val c = cur ?: return
-        val nx = epg[c.eid]?.firstOrNull { it.s >= a.e }
+        val eid = c.eid   // eid может обновиться в фоне — фиксируем копию
+        val nx = epg[eid]?.firstOrNull { it.s >= a.e }
         if (nx != null && nx.s < now()) playArch(nx)
         else { playChan(c); toast(L.t("Архив закончился — прямой эфир")) }
     }
