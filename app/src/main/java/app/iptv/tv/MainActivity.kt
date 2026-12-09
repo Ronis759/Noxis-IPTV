@@ -3,7 +3,6 @@ package app.iptv.tv
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -62,6 +61,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -82,10 +82,10 @@ private const val SRC_SEP = "\u0001"
 
 /**
  * Экран на переднем плане: после recreate() (смена темы или языка) старый экран не показывает свои окна и сообщения.
- * Ссылка только на время, пока пакет создан (сбрасывается в onDestroy), — это не утечка.
+ * Слабая ссылка: при recreate() новый экран может записать себя до того, как старый вызовет onDestroy —
+ * обычная сильная ссылка в этот момент удерживала бы мёртвую Activity (утечка).
  */
-@SuppressLint("StaticFieldLeak")
-@Volatile private var currentActivity: MainActivity? = null
+@Volatile private var currentActivity: WeakReference<MainActivity>? = null
 
 @UnstableApi
 class MainActivity : Activity() {
@@ -454,7 +454,7 @@ class MainActivity : Activity() {
             finish()
             return
         }
-        currentActivity = this
+        currentActivity = WeakReference(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
@@ -4933,7 +4933,7 @@ class MainActivity : Activity() {
     private fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
 
     /** Этот экран — текущий (не заменён пересозданием при смене темы или языка). */
-    private fun isCurrent(): Boolean = currentActivity === this
+    private fun isCurrent(): Boolean = currentActivity?.get() === this
 
     /** Есть ли в системе приложение, умеющее выполнить [i]. Без проверки на боксах без окна выбора файлов система сама пишет «Действие не поддерживается». */
     private fun canHandle(i: Intent): Boolean = try { i.resolveActivity(packageManager) != null } catch (e: Exception) { false }
@@ -6001,7 +6001,7 @@ class MainActivity : Activity() {
         }
     }
     override fun onDestroy() {
-        if (currentActivity === this) currentActivity = null
+        if (currentActivity?.get() === this) currentActivity = null
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)  // Очистить ВСЕ callbacks Handler'а для предотвращения утечек
         Iptv.onUa = null
