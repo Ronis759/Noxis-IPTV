@@ -558,7 +558,8 @@ class MainActivity : Activity() {
                     return
                 }
                 if ((arch == null || netErr) && scheduleRetry()) return
-                toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
+                // ТЕСТОВАЯ СБОРКА: вместо короткого тоста — подробности, которые можно скопировать.
+                showPlayerDiagnostic(error, lastUrl)
             }
         }
         tracksListener = object : Player.Listener {
@@ -5000,6 +5001,33 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == RC_PERM) exportSettings()   // разрешили или нет — сохраняем: без разрешения копия попадёт в папку приложения
+    }
+
+    /**
+     * ТЕСТОВАЯ СБОРКА: подробности ошибки воспроизведения, чтобы пользователь мог прислать их с форума.
+     * Показывается только после того, как исчерпаны все повторы подключения.
+     */
+    private fun showPlayerDiagnostic(error: PlaybackException, url: String) {
+        if (isFinishing || isDestroyed || !isCurrent()) return
+        val cause = error.cause
+        // В URLs провайдеров часто бывает токен — прячем только его значение, сам адрес оставляем.
+        val safeUrl = url.replace(Regex("([?&](?:token|t|key|hash|auth)=)[^&]+", RegexOption.IGNORE_CASE), "$1***")
+        val text = buildString {
+            appendLine("Код ошибки: ${error.errorCodeName} (${error.errorCode})")
+            appendLine("Сообщение: ${error.message ?: "—"}")
+            appendLine("Причина: ${cause?.javaClass?.simpleName}: ${cause?.message ?: "—"}")
+            appendLine("Адрес: $safeUrl")
+            appendLine("HLS-фолбэк: $triedHls; поток работает: $readyMode; архив: ${arch != null}")
+        }
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
+            .setTitle(L.t("Диагностика воспроизведения"))
+            .setMessage(text)
+            .setPositiveButton("Копировать", { _, _ ->
+                copyCode(text)
+                toast(L.t("Данные скопированы"))
+            })
+            .setNegativeButton("OK", null)
+            .show()
     }
 
     /** Показывает результат окном: путь к файлу должен быть виден, пока его не прочитают. Вызывать из потока интерфейса. */
