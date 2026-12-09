@@ -964,10 +964,10 @@ class MainActivity : Activity() {
             true
         }
         chList.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
-            if (pos < shown.size) {
-                setZap(); playChan(shown[pos]); closePanels()
-                if (findActive) finishFind()
-            }
+            // Список мог обновиться между кликом и обработчиком — проверяем границы (в том числе pos >= 0).
+            if (pos !in shown.indices) return@OnItemClickListener
+            setZap(); playChan(shown[pos]); closePanels()
+            if (findActive) finishFind()
         }
         // удержание OK на канале — в избранное / из избранного
         chList.onItemLongClickListener = AdapterView.OnItemLongClickListener { _, _, pos, _ ->
