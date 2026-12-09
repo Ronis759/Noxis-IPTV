@@ -5260,6 +5260,9 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val u = data?.data
+        // Пункт 7 аудита (File.writeBytes / чтение файла в главном потоке): всё чтение и запись
+        // вынесено в фоновый поток — в UI остаются только обновление состояния и тосты.
+        // readBackup() и writeBackup() тоже вызываются только из Thread, disk IO в UI отсутствует.
         if (requestCode == RC_IMPORT && resultCode == RESULT_OK && u != null) { Thread { readBackup(u, null) }.start(); return }
         if (requestCode == 7 && resultCode == RESULT_OK && u != null) {
             Thread {
