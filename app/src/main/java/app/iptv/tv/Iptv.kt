@@ -23,7 +23,8 @@ class Channel(
     val idx: Int, val id: String, val name: String, val tname: String, val logo: String, val group: String,
     val url: String, val days: Int, val ctype: String, val csrc: String
 ) {
-    var eid: String = ""
+    /** Идентификатор передачи в XMLTV: пишется в фоне, читается потоком интерфейса. */
+    @Volatile var eid: String = ""
     /** Уникальный ключ для «своего порядка»: у дублей названия (один канал в разных группах) добавляется #2, #3… */
     var okey: String = name
     /** Источник канала: адрес плейлиста или «local:метка». Пусто — источник неизвестен (старый кэш). */
@@ -457,16 +458,21 @@ object Iptv {
         val back = if (pr == EpgProfile.ECONOMY) pr.daysBack else keepDays
         val lo = nowS - maxOf(back, pr.daysBack) * 86400L
         val hi = nowS + pr.daysForward * 86400L
-        var wanted: Set<String>? = null
+        // Фильтр по нужным каналам: раньше он строился на первой же передаче и только по уже
+        // прочитанным <channel>. Если секции <channel> не было (или шла после передач),
+        // список получался пустым и отбрасывались ВСЕ передачи. Теперь решения принимаем
+        // только после полного прохода: сначала собираем всё, потом убираем лишнее.
         var chId = ""; var inCh = false; var pch = ""
         var s = 0L; var e = 0L; var title = ""; var description = ""; var inProg = false
+        data class RawProg(val ch: String, val s: Long, val e: Long, val title: String, val desc: String)
+        val raw = ArrayList<RawProg>()
         var ev = p.eventType
         while (ev != XmlPullParser.END_DOCUMENT) {
             if (ev == XmlPullParser.START_TAG) {
                 when (p.name) {
                     "channel" -> { inCh = true; chId = p.getAttributeValue(null, "id") ?: ""; ids[chId.lowercase()] = chId }
                     "display-name" -> if (inCh) {
-                        val k = norm(p.nextText())
+                        val k = norm(textOf(p))
                         if (k.isNotEmpty()) {
                             if (!names.containsKey(k)) names[k] = chId
                             val k2 = k.removeSuffix("hd")
@@ -474,11 +480,6 @@ object Iptv {
                         }
                     }
                     "programme" -> {
-                        if (chans != null && wanted == null) {
-                            // Список каналов XMLTV уже прочитан — определяем, чьи передачи нужны
-                            val tmp = Epg(map, names, ids)
-                            wanted = chans.mapNotNullTo(HashSet<String>()) { c -> matchEid(tmp, c).takeIf { it.isNotEmpty() } }
-                        }
                         inProg = true; title = ""; description = ""
                         pch = p.getAttributeValue(null, "channel") ?: ""
                         s = xt(p.getAttributeValue(null, "start"), tz)
@@ -492,17 +493,27 @@ object Iptv {
                 when (p.name) {
                     "channel" -> inCh = false
                     "programme" -> {
-                        val w = wanted
-                        if (inProg && e > s && e > lo && s < hi && (w == null || pch in w)) {
-                            val t = titles.getOrPut(title.take(MAX_TITLE)) { title.take(MAX_TITLE) }
-                            // описание ограничиваем сразу, чтобы оно не попало ни в память, ни в кэш целиком
-                            map.getOrPut(pch) { ArrayList() }.add(Prog(s, e, t, description.take(pr.maxDesc)))
-                        }
+                        if (inProg) raw.add(RawProg(pch, s, e, title, description))
                         inProg = false
                     }
                 }
             }
             ev = p.next()
+        }
+        // Сопоставляем каналы с XMLTV по полному справочнику имён и идентификаторов.
+        // Если нужные каналы не найдены (например, это другой плейлист) — оставляем всё,
+        // чтобы не потерять программу: пользователь всё равно увидит только свои каналы.
+        val epgAll = Epg(emptyMap(), names, ids)
+        val wanted: Set<String>? = if (chans == null) null else {
+            val m = chans.mapNotNullTo(HashSet<String>()) { c -> matchEid(epgAll, c).takeIf { it.isNotEmpty() } }
+            if (m.isEmpty()) null else m
+        }
+        for (r in raw) {
+            if (r.e <= r.s || r.e <= lo || r.s >= hi) continue
+            if (wanted != null && r.ch !in wanted) continue
+            val t = titles.getOrPut(r.title.take(MAX_TITLE)) { r.title.take(MAX_TITLE) }
+            // описание ограничиваем сразу, чтобы оно не попало ни в память, ни в кэш целиком
+            map.getOrPut(r.ch) { ArrayList() }.add(Prog(r.s, r.e, t, r.desc.take(pr.maxDesc)))
         }
         map.values.forEach { l -> l.sortBy { it.s } }
         return Epg(map, names, ids)

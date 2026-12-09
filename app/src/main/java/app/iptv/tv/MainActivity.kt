@@ -134,9 +134,15 @@ class MainActivity : Activity() {
     private lateinit var arLogo: ImageView   // значок канала в шапке архива
     private lateinit var arInfo: TextView    // тип архива и число дней
     private lateinit var etPl: EditText
-    private lateinit var etEpg: EditText
-    private lateinit var etTz: EditText
+    private lateinit var etEpg: EditText   // общий адрес-запасной (вкладка «Телепрограмма»)
+    private lateinit var etTz: EditText    // пояс общего адреса
+    private lateinit var epgBox: LinearLayout
+    /** Поля «адрес + пояс» для каждого плейлиста во вкладке «Телепрограмма». */
+    private data class EpgField(val key: String, val url: EditText, val tz: EditText)
+    private val epgFields = mutableListOf<EpgField>()
     private lateinit var btType: Button
+    /** Кнопка во вкладке «Телепрограмма»: открывает окно с EPG плейлистов. */
+    private lateinit var btEpgPlaylists: Button
     private lateinit var btSort: Button
     private lateinit var httpFactory: DefaultHttpDataSource.Factory
     private lateinit var tvStat: TextView
@@ -459,12 +465,19 @@ class MainActivity : Activity() {
         reopenSetup = prefs.getBoolean("reopen", false)
         if (reopenSetup) prefs.edit().remove("reopen").apply()
         restoring = prefs.getBoolean("restoring", false)
-        if (restoring) prefs.edit().remove("restoring").apply()
+        if (restoring) {
+            prefs.edit().remove("restoring").apply()
+            // Флаг нужен только на время пересоздания экрана после восстановления:
+            // дальше позиции архива снова должны сохраняться.
+            ui.post { restoring = false }
+        }
         Iptv.customUa = prefs.getString("ua", "") ?: ""
         Iptv.goodUa = prefs.getString("gua", "")?.ifEmpty { null }
         httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA })
-            .setAllowCrossProtocolRedirects(true)
+            // Было true: плеер допускал понижение https → http при редиректе потока.
+            // Iptv.connect() такой downgrade явно запрещает — здесь оставляем тот же уровень безопасности.
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // Плеер получает тот же User-Agent, с которым сервер ответил на запрос плейлиста
         Iptv.onUa = { ua ->
@@ -1443,11 +1456,15 @@ class MainActivity : Activity() {
                     refreshEpgStat()
                     val tzv = Tz.parse(etTz.text.toString())
                     prefs.edit().putString("epg", etEpg.text.toString().trim()).putInt("tzm", tzv).apply()
+                    persistEpgFields()
                     pushDeviceAsync()
                     val cs = chans; val g = loadGen
                     Thread { loadEpgNow(cs, plEpgUrl, true, tzv, g) }.start()
                 }
             }
+        }
+        btEpgPlaylists = small(tvButton("")).apply {
+            setOnClickListener { showEpgPlaylistsDialog() }
         }
         btEpgProfile = small(tvButton("")).apply {
             setOnClickListener {
@@ -1469,6 +1486,9 @@ class MainActivity : Activity() {
                     java.io.File(filesDir, "epg.bin.tmp").delete()
                     java.io.File(filesDir, "epg.cache").delete()
                     java.io.File(filesDir, "epg.cache.tmp").delete()
+                    // Новые файлы — по хэшу адреса (каждый плейлист со своим XMLTV).
+                    filesDir.listFiles { _, n -> n.startsWith("epg_") && (n.endsWith(".bin") || n.endsWith(".cache") || n.endsWith(".tmp")) }
+                        ?.forEach { it.delete() }
                     prefs.edit().remove("epgsrc").remove("epgtime").apply()
                     epgUpdatedAt = 0L; epg = emptyMap(); Session.epg = emptyMap()
                     epgStatus = L.t("кэш сброшен — обновите программу")
@@ -1485,27 +1505,15 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // «Программа передач (если нет в плейлисте)»: ссылка XMLTV и часовой пояс телепрограммы в одном разделе
-        val epgBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(label(L.t("Ссылка XMLTV"))); addView(etEpg)
-            addView(label(L.t("Часовой пояс, часов от UTC"))); addView(etTz)
-            addView(btEpgProfile)
-            addView(btType)
-            addView(btEpg)
-            addView(btEpgReset)
-            addView(tvStat)
-        }
+        // «Программа передач»: пары «ссылка + пояс» для каждого плейлиста, затем общий адрес-запасной.
+        // Поля создаются отдельной функцией: список плейлистов меняется во время работы приложения.
+        epgBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         // Явный порядок фокуса пультом внутри вкладки «Телепрограмма»:
         // иначе стандартный focusSearch перескакивает field() с шести полей.
         etEpg.id = View.generateViewId(); etTz.id = View.generateViewId()
         btEpgProfile.id = View.generateViewId(); btType.id = View.generateViewId()
         btEpg.id = View.generateViewId(); btEpgReset.id = View.generateViewId()
-        etEpg.nextFocusDownId = etTz.id
-        etTz.nextFocusUpId = etEpg.id
-        etTz.nextFocusDownId = btEpgProfile.id
-        btEpgProfile.nextFocusUpId = etTz.id
         btEpgProfile.nextFocusDownId = btType.id
         btType.nextFocusUpId = btEpgProfile.id
         btType.nextFocusDownId = btEpg.id
@@ -1929,7 +1937,8 @@ class MainActivity : Activity() {
                     2 -> hiddenGroups.toggle(name)
                     3 -> {
                         categories.remove(name)
-                        hiddenGroups.toggle(name)
+                        // Раньше здесь дёргали hiddenGroups.toggle(name): если категория не была
+                        // скрыта, её имя добавлялось в скрытые и пропадала одноимённая группа плейлиста.
                         if (grp == name) selectGroup(G_ALL)
                     }
                 }
@@ -2234,6 +2243,9 @@ class MainActivity : Activity() {
 
     private fun saveCategories(all: Map<String, Set<String>>) {
         val ed = prefs.edit().putStringSet("cats", all.keys.toHashSet())
+        // Удаляем ключи удалённых/переименованных категорий, иначе их каналы «оживают» при импорте.
+        prefs.all.keys.filter { it.startsWith("cat:") && it.removePrefix("cat:") !in all }
+            .forEach { ed.remove(it) }
         all.forEach { (name, keys) -> ed.putStringSet("cat:$name", keys.toHashSet()) }
         ed.apply()
         if (::grpList.isInitialized) { ad(grpList).set(groupRows()); renderChans() }
@@ -2497,7 +2509,10 @@ class MainActivity : Activity() {
     private fun openSetup() {
         val pl = (prefs.getString("pl", "") ?: "").ifEmpty { getString(R.string.default_playlist) }
         etPl.setText(pl)
-
+        // Раньше поле EPG оставалось пустым после запуска (или подставлялось из плейлиста),
+        // а закрытие настроек записывало его обратно — адрес программы терялся.
+        rebuildEpgFields()
+        etEpg.setText(prefs.getString("epg", "") ?: "")
         etTz.setText(Tz.format(tzMin()))
         tvSrv.text = srvLabel()
         tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
@@ -2533,10 +2548,16 @@ class MainActivity : Activity() {
     /** Сохраняет поля настроек (без перезагрузки плейлиста). */
     private fun persistSetup() {
         val newPl = etPl.text.toString().trim()
+        val oldPl = prefs.getString("pl", "") ?: ""
+        val newEpg = etEpg.text.toString().trim()
         val ed = prefs.edit()
-        if (newPl != (prefs.getString("pl", "") ?: "")) ed.remove("srvn")   // адрес изменили вручную — имя сервера уже не то
-        ed.putString("pl", newPl).putString("epg", etEpg.text.toString().trim())
-            .putInt("tzm", Tz.parse(etTz.text.toString())).putString("ct", ctype).apply()
+        if (newPl != oldPl) ed.remove("srvn")   // адрес изменили вручную — имя сервера уже не то
+        ed.putString("pl", newPl).putInt("tzm", Tz.parse(etTz.text.toString())).putString("ct", ctype)
+        // Не трогаем epg, если пользователь его не менял: пустое поле после открытия настроек
+        // перезаписывало сохранённый адрес и уходило на сайт.
+        if (newEpg != (prefs.getString("epg", "") ?: "")) ed.putString("epg", newEpg)
+        ed.apply()
+        persistEpgFields()
     }
 
     private fun langPref() = prefs.getString("lang", "auto") ?: "auto"
@@ -2671,10 +2692,15 @@ class MainActivity : Activity() {
         val newTz = Tz.parse(etTz.text.toString())
         val ed = prefs.edit()
         if (newPl != oldPl) ed.remove("srvn")   // адрес изменили вручную — имя сервера уже не то
-        ed.putString("pl", newPl).putString("epg", newEpg).putInt("tzm", newTz).apply()
-        if (newEpg != oldEpg) pushDeviceAsync()
+        ed.putString("pl", newPl).putInt("tzm", newTz)
+        // Пишем EPG только если пользователь изменил поле. Раньше открытие/закрытие настроек
+        // стирало адрес, взятый из плейлиста, и рассылало это изменение на сайт.
+        if (newEpg != oldEpg) { ed.putString("epg", newEpg); pushDeviceAsync() }
+        ed.apply()
+        val epgFieldsChanged = persistEpgFields()
+        if (epgFieldsChanged) pushDeviceAsync()
         if (newPl.isNotEmpty() && (newPl != oldPl || forcePlaylist || chans.isEmpty())) { loadAll(false, announce = newPl != oldPl || forcePlaylist); return 2 }
-        if (chans.isNotEmpty() && (newEpg != oldEpg || newTz != oldTz)) {
+        if (chans.isNotEmpty() && (newEpg != oldEpg || newTz != oldTz || epgFieldsChanged)) {
             toast(L.t("Загрузка программы передач…"))
             epgStatus = L.t("загрузка…")
                     refreshEpgStat()
@@ -3348,12 +3374,25 @@ class MainActivity : Activity() {
         return Iptv.hostOf(key)
     }
 
+    /**
+     * Убирает адрес из «чёрного списка» удалённых плейлистов. Список нужен, чтобы удалённый
+     * плейлист не «воскресал» из кэша/настроек, но раньше он был вечным: если пользователь
+     * добавлял тот же адрес заново (или он приходил с сайта/из копии), название в «Текущем
+     * источнике» показывалось, а в списке плейлистов его не было — адрес отфильтровывался.
+     */
+    private fun forgetRemoved(key: String) {
+        if (key.isBlank() || key !in plRemoved) return
+        plRemoved = plRemoved.filter { it != key }
+        prefs.edit().putString("plremoved", plRemoved.joinToString("\n")).apply()
+    }
+
     /** Добавляет источник к уже подключённым. false — уже есть или достигнут лимит. */
     private fun addSource(key: String): Boolean {
         val cur = selectedList()
-        if (key in cur) { toast(L.t("Этот плейлист уже добавлен")); return false }
+        if (key in cur) { forgetRemoved(key); toast(L.t("Этот плейлист уже добавлен")); return false }
         if (cur.size >= MAX_SOURCES) { toast(L.t("Можно добавить не больше 10 источников")); return false }
         setSelected(Sources.add(cur, key) ?: return false)
+        forgetRemoved(key)
         return true
     }
 
@@ -3641,10 +3680,12 @@ class MainActivity : Activity() {
                 }
                 val wasCurrent = srv.pl in selectedList()
                 if (url != srv.pl) {
-                    // Меняем адрес во всех списках и удаляем кэш старого плейлиста.
+                    // Меняем адрес построчно: String.replace по всей строке портил второй адрес,
+                    // если он начинался так же (http://host/pl и http://host/pl2).
+                    fun replaceKey(raw: String, sep: String): String = raw.split(sep).joinToString(sep) { if (it.trim() == srv.pl) url else it }
                     val ed = prefs.edit()
-                    ed.putString("selected_playlists", (prefs.getString("selected_playlists", "") ?: "").replace(srv.pl, url))
-                    ed.putString("pl", (prefs.getString("pl", "") ?: "").replace(srv.pl, url))
+                    ed.putString("selected_playlists", replaceKey(prefs.getString("selected_playlists", "") ?: "", "\n"))
+                    ed.putString("pl", replaceKey(prefs.getString("pl", "") ?: "", "\n"))
                     val names = (prefs.getString("plnames", "") ?: "")
                         .split("\n").map { if (it.substringBefore("\t") == srv.pl) url + "\t" + it.substringAfter("\t", "") else it }
                         .filter { it.isNotEmpty() }.joinToString("\n")
@@ -3653,7 +3694,12 @@ class MainActivity : Activity() {
                     ed.putString("plorder", plOrder.joinToString("\n"))
                     ed.apply()
                     Repository.deletePlaylistCache(filesDir, srv.pl)
-                    if (wasCurrent) { etPl.setText(url); closePanels(); loadAll(false) }
+                    if (wasCurrent) {
+                        // etPl — это список всех выбранных источников, а не один адрес.
+                        // Подстановка одного url затирала остальные при закрытии настроек.
+                        etPl.setText(replaceKey(prefs.getString("pl", "") ?: "", "\n"))
+                        closePanels(); loadAll(false)
+                    }
                 }
                 savePlaylist(name, url, epg)
                 pushDeviceAsync()
@@ -4152,23 +4198,36 @@ class MainActivity : Activity() {
         if (prefs.getString("devlinked", "")?.isEmpty() != false) return
         val id = deviceId()
         try {
-            // Если на сайте список другой — сначала забираем его, чтобы не затереть правки.
-            pullDevice()
-            val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
             val items = linkedItems()
+            val sig = items.joinToString("\n") { it.name + "\t" + it.url + "\t" + it.epg }
+            // pullDevice перед отправкой затирал только что сделанную локальную правку, если
+            // с сайта успело прийти изменение. Теперь при локальной правке отправляем напрямую,
+            // а rev всё равно берём больше серверного — конфликт разрешится новой ревизией.
+            val localDirty = sig != (prefs.getString("devsig", "") ?: "")
+            if (!localDirty) pullDevice()
+            val rev = nextDeviceRev(id, prefs.getInt("devrev", 0))
             DeviceLink.saveDevice(id, rev, deviceName(), items)
-            prefs.edit().putInt("devrev", rev)
-                .putString("devsig", items.joinToString("\n") { it.name + "\t" + it.url + "\t" + it.epg })
-                .apply()
+            prefs.edit().putInt("devrev", rev).putString("devsig", sig).apply()
         } catch (e: Exception) {
             // нет связи — в следующий раз отправим этот же список с тем же номером
         }
     }
 
     /** Выгрузить изменения плейлистов на сайт (после локального редактирования). */
+    @Volatile private var pushRunning = false
     private fun pushDeviceAsync() {
         if (prefs.getString("devlinked", "")?.isEmpty() != false) return
-        Thread { pushDevice() }.start()
+        // Раньше одно действие запускало два потока (savePlaylist + setSelected): они писали
+        // разные rev и могли затереть друг друга. Теперь идёт только одна отправка за раз.
+        synchronized(this) {
+            if (pushRunning) return
+            pushRunning = true
+        }
+        Thread {
+            try { pushDevice() } finally {
+                synchronized(this) { pushRunning = false }
+            }
+        }.start()
     }
 
     /** Забрать плейлисты с сайта; true — список изменился. Вызывать из фонового потока. */
@@ -4202,8 +4261,8 @@ class MainActivity : Activity() {
         } + (prefs.getString("plnames", "") ?: "").split("\n")
             .filter { it.isNotEmpty() && it.substringBefore("\t") in localKeys }
         val srvn = siteNames + localKeys.map { sourceName(it) }
-        // В приложении адрес программы один, поэтому берём первый непустой адрес из списка сайта.
-        val siteEpg = siteItems.map { it.epg.trim() }.firstOrNull { it.isNotEmpty() }
+        // Адрес программы у каждого плейлиста свой (Server.epg), общий field — только запасной.
+        // Раньше сюда писался первый попавшийся адрес с сайта и затирал пользовательский.
 
         val ed = prefs.edit()
             .putString("saved_playlists", saved)
@@ -4213,8 +4272,9 @@ class MainActivity : Activity() {
             .putString("srvn", srvn.joinToString(", "))
             .putString("devsig", remoteSignature)
             .putInt("devrev", dev.rev)
-        if (siteEpg != null) ed.putString("epg", siteEpg)
         ed.apply()
+        // Сайт прислал плейлист — значит он снова актуальный, даже если раньше был удалён.
+        siteItems.forEach { forgetRemoved(it.url) }
         return true
     }
 
@@ -4419,7 +4479,7 @@ class MainActivity : Activity() {
                     if (codePollCode == code) {
                         codeStatus?.text = L.t("Жду привязки…")
                         ui.postDelayed(codePoll, 0)
-                    } else DeviceLink.removePair(code)
+                    } else Thread { DeviceLink.removePair(code) }.start()
                 }
             } catch (e: Exception) {
                 val why = e.message ?: L.t("Не удалось создать код. Проверьте интернет.")
@@ -4510,6 +4570,8 @@ class MainActivity : Activity() {
         val lines = old.split("\n").filter { it.isNotEmpty() && it.split("\t").getOrNull(1) != pl }.toMutableList()
         lines.add(listOf(name, pl, epg).joinToString("\t").replace("\n", " "))
         prefs.edit().putString("saved_playlists", lines.joinToString("\n")).apply()
+        // Плейлист сохранён заново — он больше не удалённый, иначе не появится в списке источников.
+        forgetRemoved(pl)
         // Любое изменение списка плейлистов сразу отправляется на сайт.
         pushDeviceAsync()
     }
@@ -4637,7 +4699,181 @@ class MainActivity : Activity() {
     }
 
     /* ---------- часовой пояс программы (в минутах) ---------- */
-    /** Сохранённый пояс в минутах; старое значение в часах («tz») пересчитывается. */
+
+    /**
+     * Пояса конкретных адресов XMLTV. Хранятся строкой «адрес<TAB>минуты\n…» в настройке `epgtz`,
+     * чтобы у каждого плейлиста был свой пояс. Адрес без записи использует общий пояс.
+     */
+    private fun epgTzMap(): Map<String, Int> {
+        val m = HashMap<String, Int>()
+        (prefs.getString("epgtz", "") ?: "").split("\n").forEach { line ->
+            val p = line.split("\t")
+            if (p.size >= 2) p[0].trim().toIntOrNull()?.let { m[p[1].trim()] = it }
+        }
+        return m
+    }
+
+    /** Пояс для адреса: свой, если задан, иначе общий. */
+    private fun epgTzFor(url: String): Int = epgTzMap()[url] ?: tzMin()
+
+    /** Сохраняет пояса: [values] — пары «адрес → минуты». */
+    private fun saveEpgTz(values: Map<String, Int>) {
+        val ordered = LinkedHashMap(values)
+        epgTzMap().forEach { (u, m) -> if (u !in ordered && u.isNotEmpty()) ordered[u] = m }
+        prefs.edit().putString("epgtz", ordered.entries.joinToString("\n") { "${it.value}\t${it.key}" }).apply()
+    }
+
+    /**
+     * Перестраивает вкладку «Телепрограмма»: сверху общая ссылка с поясом, затем кнопка
+     * с переходом в подменю плейлистов, затем остальные кнопки и статистика.
+     * Пары «адрес + пояс» плейлистов живут в отдельном окне и сюда не добавляются.
+     */
+    private fun rebuildEpgFields() {
+        if (!::epgBox.isInitialized) return
+        epgBox.removeAllViews()
+        epgFields.clear()
+
+        fun label(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setTextColor(Theme.gray); setPadding(dp(2), dp(8), dp(2), dp(3))
+        }
+
+        // Общий адрес-запасной в тех же полях etEpg/etTz, что использовались раньше,
+        // чтобы старые вызовы (applySource/persistSetup) продолжили работать без изменений.
+        epgBox.addView(label(L.t("Ссылка XMLTV (общая, если у плейлиста не указана)")))
+        epgBox.addView(etEpg)
+        epgBox.addView(label(L.t("Часовой пояс, часов от UTC")))
+        epgBox.addView(etTz)
+        updateEpgPlaylistsLabel()
+        epgBox.addView(btEpgPlaylists)
+        epgBox.addView(btEpgProfile)
+        epgBox.addView(btType)
+        epgBox.addView(btEpg)
+        epgBox.addView(btEpgReset)
+        epgBox.addView(tvStat)
+
+        // Фокус пультом: общая ссылка -> общий пояс -> кнопка плейлистов -> остальные кнопки.
+        val chain = listOf(etEpg, etTz, btEpgPlaylists, btEpgProfile, btType, btEpg, btEpgReset)
+        chain.forEachIndexed { i, v ->
+            if (i > 0) v.nextFocusUpId = chain[i - 1].id
+            if (i < chain.size - 1) v.nextFocusDownId = chain[i + 1].id
+        }
+    }
+
+    /** Подпись кнопки подменю EPG плейлистов с текущим количеством плейлистов. */
+    private fun updateEpgPlaylistsLabel() {
+        if (!::btEpgPlaylists.isInitialized) return
+        btEpgPlaylists.text = L.f("Телепрограммы из плейлистов ({0})", allPlaylists().size)
+    }
+
+    /**
+     * Подменю «Телепрограммы из плейлистов»: по паре «ссылка XMLTV + часовой пояс» на каждый
+     * плейлист. Окно с прокруткой, чтобы не растягивать вкладку на весь экран.
+     * «Сохранить» записывает изменения и сразу перезагружает программу; «Отмена» ничего не трогает.
+     */
+    private fun showEpgPlaylistsDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { isFocusable = false; addView(box) }
+        val fields = ArrayList<EpgField>()
+        val tzs = epgTzMap()
+
+        fun label(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setTextColor(Theme.gray); setPadding(dp(2), dp(8), dp(2), dp(3))
+        }
+        fun epgField(text: String, hint: String, isTz: Boolean): EditText = EditText(this).apply {
+            setText(text); this.hint = hint; setSingleLine()
+            if (isTz) inputType = InputType.TYPE_CLASS_TEXT
+            isFocusable = true; isClickable = true
+            minHeight = dp(44); minimumHeight = dp(44)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE; cornerRadius = dp(10).toFloat()
+                setColor(Glass.overWhite(Theme.deep, 0x08)); setStroke(dp(1), Theme.cardStroke)
+            }
+            setTextColor(Color.WHITE); setHintTextColor(0xFF667780.toInt()); textSize = 14f
+            id = View.generateViewId()
+            setOnClickListener { showKeyboard(this) }
+        }
+
+        val plist = allPlaylists()
+        if (plist.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = L.t("Плейлистов пока нет. Добавьте их кнопкой «Добавить плейлист».")
+                textSize = 14f; setTextColor(Theme.gray); setPadding(dp(4), dp(16), dp(4), dp(16))
+            })
+        }
+        plist.forEach { srv ->
+            box.addView(label(L.f("Плейлист: {0}", srv.name.ifBlank { sourceName(srv.pl) })))
+            val urlEt = epgField(srv.epg.trim(), L.t("адрес XMLTV (пусто = общая ссылка)"), false)
+            val tzEt = epgField(Tz.format(tzs[srv.pl] ?: tzMin()), L.t("0, 3, 5.5 или 5:30"), true)
+            box.addView(label(L.t("Ссылка XMLTV"))); box.addView(urlEt)
+            box.addView(label(L.t("Часовой пояс, часов от UTC"))); box.addView(tzEt)
+            fields.add(EpgField(srv.pl, urlEt, tzEt))
+        }
+
+        // Фокус пультом: адрес -> его пояс -> следующий плейлист -> ...
+        val chain = fields.flatMap { listOf(it.url, it.tz) }
+        chain.forEachIndexed { i, v ->
+            if (i > 0) v.nextFocusUpId = chain[i - 1].id
+            if (i < chain.size - 1) v.nextFocusDownId = chain[i + 1].id
+        }
+
+        val dm = resources.displayMetrics
+        val screenDp = dm.heightPixels / dm.density
+        val listDp = (screenDp * 0.6).toInt().coerceIn(180, 520)
+        showOverlayDialog(L.t("Телепрограммы из плейлистов"), scroll, listDp, true, 640, false,
+            L.t("Сохранить") to {
+                val changed = persistEpgFields(fields)
+                updateEpgPlaylistsLabel()
+                closeAppDlg()
+                if (changed && chans.isNotEmpty()) {
+                    toast(L.t("Загрузка программы передач…"))
+                    epgStatus = L.t("загрузка…"); refreshEpgStat()
+                    pushDeviceAsync()
+                    val cs = chans; val g = loadGen; val tz = tzMin()
+                    Thread { loadEpgNow(cs, plEpgUrl, true, tz, g) }.start()
+                }
+            },
+            L.t("Отмена") to { closeAppDlg() }
+        )
+    }
+
+    /**
+     * Сохраняет адреса и пояса из вкладки «Телепрограмма»: адрес плейлиста пишется в
+     * `saved_playlists`, его пояс — в `epgtz`. Возвращает true, если что-то изменилось
+     * (чтобы перезагрузить программу без перезагрузки плейлиста).
+     */
+    private fun persistEpgFields(fields: List<EpgField> = epgFields): Boolean {
+        if (fields.isEmpty()) return false
+        val saved = savedPlaylists().toMutableList()
+        val tzChanges = LinkedHashMap<String, Int>()
+        var plChanged = false
+        var tzChanged = false
+        val oldTzs = epgTzMap()
+        for (f in fields) {
+            val url = f.url.text.toString().trim()
+            val tz = Tz.parse(f.tz.text.toString())
+            val idx = saved.indexOfFirst { it.pl == f.key }
+            if (idx >= 0) {
+                if (saved[idx].epg.trim() != url) { saved[idx] = Server(saved[idx].name, saved[idx].pl, url); plChanged = true }
+            } else if (url.isNotEmpty()) {
+                saved.add(Server("", f.key, url)); plChanged = true
+            }
+            if (tz != (oldTzs[f.key] ?: tzMin())) { tzChanges[f.key] = tz; tzChanged = true }
+        }
+        if (plChanged) {
+            prefs.edit().putString("saved_playlists", saved.joinToString("\n") {
+                listOf(it.name, it.pl, it.epg).joinToString("\t").replace("\n", " ")
+            }).apply()
+        }
+        if (tzChanged) {
+            val all = LinkedHashMap(oldTzs)
+            all.putAll(tzChanges)
+            saveEpgTz(all)
+        }
+        return plChanged || tzChanged
+    }
+
+    /** Сохранённый общий пояс в минутах; старое значение в часах («tz») пересчитывается. */
     private fun tzMin(): Int = if (prefs.contains("tzm")) prefs.getInt("tzm", 0) else prefs.getInt("tz", 0) * 60
 
     /** Архивная передача закончилась: включаем следующую из программы, а если её нет (или она ещё не вышла) — прямой эфир. */
@@ -4931,8 +5167,24 @@ class MainActivity : Activity() {
     /** Заменяет все настройки из резервной копии значениями из файла и перезапускает экран: он заново читает всё из настроек. */
     private fun applyRestore(m: Map<String, Any>) {
         val vals = LinkedHashMap(m)
-        // локальный плейлист в копию не входит: без файла ссылка «local» бесполезна
-        if (vals["pl"] == "local" && !File(filesDir, "local.m3u").exists()) { vals.remove("pl"); vals.remove("srvn") }
+        // Локальные плейлисты в копию не входят: без файла ссылки бесполезны.
+        // Раньше проверялся только точный "local", а "local:метка" оставался в списке.
+        val localKeys = listOf("pl", "selected_playlists").flatMap { k ->
+            (vals[k] as? String).orEmpty().split("\n").map { it.trim() }
+        }.filter { it == "local" || it.startsWith("local:") }
+        fun localFileExists(key: String): Boolean = if (key == "local")
+            File(filesDir, "local.m3u").exists()
+        else File(filesDir, "local_" + key.removePrefix("local:") + ".m3u").exists()
+        if (localKeys.isNotEmpty() && localKeys.all { localFileExists(it) }) {
+            // все локальные файлы на месте — оставляем как есть
+        } else {
+            val kept = localKeys.filter { localFileExists(it) }
+            fun trimLocals(raw: String): String = raw.split("\n").map { it.trim() }
+                .filter { it.isNotEmpty() && (!(it == "local" || it.startsWith("local:")) || it in kept) }
+                .joinToString("\n")
+            for (k in listOf("pl", "selected_playlists")) (vals[k] as? String)?.let { vals[k] = trimLocals(it) }
+            if ((vals["pl"] as? String).isNullOrEmpty()) { vals.remove("srvn") }
+        }
         restoring = true   // onStop старого экрана не должен записать поверх восстановленного свои данные
         val ed = prefs.edit()
         for (k in prefs.all.keys) if (SettingsBackup.isBackupKey(k)) ed.remove(k)
@@ -4943,7 +5195,15 @@ class MainActivity : Activity() {
         }
         ed.putBoolean("reopen", true)
         ed.putBoolean("restoring", true)  // Сохраняем флаг для новой instance
+        // Восстановленные плейлисты должны показаться в менеджере даже если когда-то были удалены.
+        val restoredKeys = listOf("pl", "selected_playlists").flatMap { k ->
+            (vals[k] as? String).orEmpty().split("\n").map { it.trim() }
+        } + (vals["saved_playlists"] as? String).orEmpty().split("\n").mapNotNull {
+            it.split("\t").getOrNull(1)?.trim()
+        }
+        ed.putString("plremoved", plRemoved.filter { it !in restoredKeys }.joinToString("\n"))
         ed.commit()
+        plRemoved = plRemoved.filter { it !in restoredKeys }
         Session.clear()   // плейлист другого сервера: заново загрузить
         recreate()
     }
@@ -5084,6 +5344,8 @@ class MainActivity : Activity() {
             }
             // Не трогаем pl/selected_playlists: их ведёт пользователь, только пополняем список.
             prefs.edit().putString("saved_playlists", lines.joinToString("\n")).apply()
+            // Каналы реально загрузились с этого источника — он больше не «удалённый».
+            keys.forEach { forgetRemoved(it) }
         }
         sources = keys.map { k ->
             val n = ch.firstOrNull { it.src == k }?.srcName?.takeIf { it.isNotBlank() } ?: sourceName(k)
@@ -5231,9 +5493,26 @@ class MainActivity : Activity() {
      * Загрузка программы передач (вызывать из фонового потока): работу делает [Repository], здесь только показ результата.
      * [silent] — без уведомлений и без сообщений об ошибке, если программа уже есть на экране (автоматические обновления).
      */
+    /**
+     * Источники программы: у каждого плейлиста свой адрес из формы; общий адрес (Настройки →
+     * Телепрограмма) или url-tvg из M3U — запасной, если у плейлиста своего нет.
+     */
+    private fun epgSources(chs: List<Channel>, plEpg: String): List<EpgSource> {
+        if (chs.isEmpty()) return emptyList()
+        val global = (prefs.getString("epg", "") ?: "").trim()
+            .ifEmpty { plEpg }.ifEmpty { getString(R.string.default_epg) }
+        val byKey = savedPlaylists().associateBy({ it.pl }, { it.epg.trim() })
+        val tzs = epgTzMap()
+        return chs.groupBy { it.src }.mapNotNull { (key, list) ->
+            val own = byKey[key].orEmpty()
+            val url = own.ifEmpty { global }
+            if (url.isEmpty()) null else EpgSource(url, list, tzs[url] ?: tzMin())
+        }.ifEmpty { listOf(EpgSource(global, chs, tzs[global] ?: tzMin())) }
+    }
+
     private fun loadEpgNow(chs: List<Channel>, plEpg: String, force: Boolean, tz: Int, gen: Int = loadGen, silent: Boolean = !force, haveData: Boolean = false) {
         val profile = EpgProfile.current(prefs)
-        repo.loadEpg(chs, plEpg, getString(R.string.default_epg), force, tz, object : EpgListener {
+        repo.loadEpg(epgSources(chs, plEpg), force, tz, object : EpgListener {
             override fun onNoUrl() {
                 runOnUiThread {
                     epgStatus = L.t("адрес не указан")
@@ -5249,7 +5528,10 @@ class MainActivity : Activity() {
                     Session.epg = map
                     epgUpdatedAt = System.currentTimeMillis() / 1000
                     prefs.edit().putLong("epgtime", epgUpdatedAt).apply()
-                    if (::etEpg.isInitialized && etEpg.text.toString().trim().isEmpty() && plEpg.isNotEmpty()) etEpg.setText(plEpg)
+                    // Поле EPG заполняется только при открытии настроек из сохранённого адреса.
+                    // Автоматическая подстановка адреса из плейлиста затирала пользовательский EPG.
+                    if (::etEpg.isInitialized && etEpg.text.toString().trim().isEmpty() &&
+                        (prefs.getString("epg", "") ?: "").isEmpty() && plEpg.isNotEmpty()) etEpg.setText(plEpg)
                     epgStatus = L.f("передач {0}, каналов с программой {1} из {2}", total, matched, chs.size)
                     if (!silent) toast(L.f("Программа: {0}", L.t(epgStatus)))
                     if (chPanel.visibility == View.VISIBLE && !moving) { val sp = chList.selectedItemPosition; renderChans(); chList.setSelection(sp.coerceAtLeast(0)) }
@@ -5301,6 +5583,8 @@ class MainActivity : Activity() {
     /** Показывает окно с ближайшим наступившим напоминанием; следующие — после закрытия текущего. */
     private fun showNextReminder() {
         if (remDialogShowing || remQueue.isEmpty()) return
+        // Экран закрыт/пересоздан:.show() даст BadTokenException, а напоминание уже исчезло бы из настроек.
+        if (isFinishing || isDestroyed) return
         val r = remQueue.removeFirst()
         if (r.e <= now()) { ui.post { showNextReminder() }; return }
         // напоминание показываем один раз: из настроек убираем
@@ -5323,6 +5607,14 @@ class MainActivity : Activity() {
         d.setOnDismissListener {
             remDialogShowing = false
             ui.post { showNextReminder() }
+        }
+        if (isFinishing || isDestroyed) {
+            // Вернуть напоминание, чтобы оно не потерялось.
+            reminders = Reminders.toggle(reminders, Reminders.Item(r.okey, r.s, r.e, r.name, r.title))
+            saveReminders()
+            remQueue.addFirst(r)
+            remDialogShowing = false
+            return
         }
         d.show()
     }

@@ -99,7 +99,7 @@ object DeviceLink {
 
     /** Строка «название\tссылка\tepg» на каждый плейлист. */
     fun encodePayload(items: List<Item>): String = items.joinToString("\n") {
-        cleanName(it.name) + "\t" + it.url.trim() + "\t" + cleanName(it.epg)
+        cleanName(it.name) + "\t" + it.url.trim().take(URL_MAX) + "\t" + cleanEpg(it.epg)
     }
 
     /** Обратное к [encodePayload]. Строки без ссылки пропускаются. */
@@ -107,12 +107,16 @@ object DeviceLink {
         text.split('\n').mapNotNull { rawLine ->
             val p = rawLine.trimEnd('\r').split('\t')
             val url = p.getOrElse(1) { "" }.trim()
-            if (url.isEmpty()) null else Item(cleanName(p[0]), url, cleanName(p.getOrElse(2) { "" }))
+            if (url.isEmpty()) null else Item(cleanName(p[0]), url, cleanEpg(p.getOrElse(2) { "" }))
         }
 
-    /** Имя или EPG без табуляций и переводов строк. */
+    /** Имя без табуляций и переводов строк. */
     fun cleanName(s: String): String =
         s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim().take(NAME_MAX)
+
+    /** Адрес программы: тот же Cleansing, но лимит больше — длинные ссылки с токенами не обрезаются до 60 символов. */
+    fun cleanEpg(s: String): String =
+        s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim().take(EPG_MAX)
 
     /** Ссылка на плейлист: http/https, без пробелов и в разумных пределах. */
     fun validUrl(raw: String): Boolean {

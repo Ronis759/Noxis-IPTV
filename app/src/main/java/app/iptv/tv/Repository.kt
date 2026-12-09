@@ -16,6 +16,13 @@ interface EpgListener {
 }
 
 /**
+ * Один источник программы: [url] — адрес XMLTV, [chans] — каналы этого плейлиста,
+ * [tz] — часовой пояс именно этого адреса (в минутах от UTC).
+ * Каждый плейлист грузит свою программу: адрес из формы плейлиста, общий адрес — запасной.
+ */
+class EpgSource(val url: String, val chans: List<Channel>, val tz: Int = 0)
+
+/**
  * Слой данных: файлы серверов, плейлист с кэшем, программа передач с кэшем.
  * Ничего не знает об экранах — результат отдаётся возвращаемым значением или через [EpgListener].
  */
@@ -70,66 +77,112 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
      * [haveData] — программа уже показана (тихое обновление по таймеру): кэш повторно не читаем.
      * [plEpg] — адрес из заголовка плейлиста, [defaultEpg] — запасной. Вызывать из фонового потока.
      */
+    /** Старый вызов: один общий адрес на все каналы. Оставлен для совместимости. */
     fun loadEpg(chs: List<Channel>, plEpg: String, defaultEpg: String, force: Boolean, tz: Int, l: EpgListener, haveData: Boolean = false, profile: EpgProfile = EpgProfile.NORMAL) {
+        val global = (prefs.getString("epg", "") ?: "").ifEmpty { plEpg }.ifEmpty { defaultEpg }
+        val sources = splitEpgUrls(global).map { EpgSource(it, chs) }
+        loadEpg(sources, force, tz, l, haveData, profile)
+    }
+
+    /**
+     * Новая загрузка: у каждого плейлиста свой адрес программы. Результаты всех источников
+     * сливаются в одну карту, каждому каналу ставится eid из его собственного XMLTV.
+     */
+    fun loadEpg(sources: List<EpgSource>, force: Boolean, @Suppress("UNUSED_PARAMETER") tz: Int, l: EpgListener, haveData: Boolean = false, profile: EpgProfile = EpgProfile.NORMAL) {
         synchronized(epgLock) {   // два обновления одновременно не должны писать в одни и те же файлы
             try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (e: Exception) {}
-            val eu = (prefs.getString("epg", "") ?: "").ifEmpty { plEpg }.ifEmpty { defaultEpg }
-            if (eu.isEmpty()) { if (!haveData) l.onNoUrl(); return }
-            val ef = File(ctx.filesDir, "epg.bin")
-            val cf = File(ctx.filesDir, "epg.cache")
-            val key = "v5|" + eu + "|" + tz + "|" + profile.name   // с v4 названия и описания в кэше хранятся отдельными таблицами
-            val ckeys = chs.map { it.id + "\u0002" + it.name }
-            var downloaded = false
-            fun download() { Iptv.download(eu, ef); prefs.edit().putString("epgsrc", eu).apply(); downloaded = true }
-            fun publish(eids: List<String>, map: Map<String, List<Prog>>): Int {
-                var m = 0
-                for ((i, c) in chs.withIndex()) { c.eid = eids[i]; if (c.eid.isNotEmpty() && map.containsKey(c.eid)) m++ }
-                l.onEpg(eids, map, m)
-                return m
+            val all = ArrayList<EpgSource>()
+            for (s in sources) {
+                if (s.chans.isEmpty()) continue
+                for (u in splitEpgUrls(s.url)) all.add(EpgSource(u, s.chans, s.tz))
             }
-            fun parseAndPublish(): Int {
-                val e = Iptv.parseEpg(ef, tz, chs, profile)
-                val eids = chs.map { Iptv.matchEid(e, it) }
-                val m = publish(eids, e.map)
-                try { EpgCache.save(cf, key, ef.lastModified(), ckeys, eids, e.map) } catch (x: Exception) { cf.delete() }
-                return m
-            }
-            try {
-                var shown = haveData      // на экране уже есть программа
-                var inSync = haveData     // и она соответствует текущему файлу и текущему списку каналов
-                if (!force && !haveData && cf.exists()) {
-                    try {
-                        val c = EpgCache.load(cf, key)
-                        if (c != null) {
-                            val byKey = HashMap<String, String>()
-                            c.chKeys.forEachIndexed { i, k -> byKey[k] = c.eids[i] }
-                            publish(ckeys.map { byKey[it] ?: "" }, c.map)
-                            shown = true
-                            inSync = ef.exists() && c.src == ef.lastModified() && ckeys.all { byKey.containsKey(it) }
-                        }
-                    } catch (x: Exception) { cf.delete() }
-                }
-                val canParse = ef.exists() && prefs.getString("epgsrc", "") == eu
-                val fresh = !force && canParse && System.currentTimeMillis() - ef.lastModified() < EPG_MAX_AGE_MS
-                if (shown && inSync && fresh) return
-                if (!fresh) {
-                    try { download() } catch (dl: Exception) {
-                        // не скачалось — остаёмся на прежних данных
-                        if (shown && (inSync || !canParse)) return
-                        if (!canParse) throw dl
+            if (all.isEmpty()) { if (!haveData) l.onNoUrl(); return }
+
+            val resultMap = HashMap<String, List<Prog>>()
+            val resultEids = HashMap<Channel, String>()
+            var anyPublished = false
+
+            for (src in all) {
+                val eu = src.url
+                // Файл и кэш — по хэшу адреса: у разных плейлистов разные XMLTV и не должны перезаписывать друг друга.
+                val tag = Integer.toHexString(eu.hashCode())
+                val ef = File(ctx.filesDir, "epg_$tag.bin")
+                // префикс `v6` — формат per-playlist; старый `epg.cache`/`epg.bin` больше не используется
+                val cf = File(ctx.filesDir, "epg_$tag.cache")
+                // Пояс входит в ключ: смена пояса у одного адреса пересоберёт только его кэш.
+                val key = "v6|" + eu + "|" + src.tz + "|" + profile.name
+                val ckeys = src.chans.map { it.id + "\u0002" + it.name }
+                var downloaded = false
+
+                fun publish(eids: List<String>, map: Map<String, List<Prog>>): Int {
+                    var m = 0
+                    src.chans.forEachIndexed { i, c ->
+                        val id = eids.getOrElse(i) { "" }
+                        resultEids[c] = id
+                        c.eid = id
+                        if (id.isNotEmpty() && map.containsKey(id)) m++
                     }
+                    resultMap.putAll(map)
+                    val matched = resultEids.values.count { id -> id.isNotEmpty() && resultMap.containsKey(id) }
+                    l.onEpg(all.flatMap { s -> s.chans }.map { resultEids[it] ?: "" }, resultMap, matched)
+                    return m
                 }
-                if (shown && inSync && !downloaded) return
-                var m = try { parseAndPublish() } catch (ex: Exception) {
-                    if (downloaded) { ef.delete(); throw ex }   // битый файл: в следующий раз скачаем заново
-                    -1
+                fun parseAndPublish(): Int {
+                    val e = Iptv.parseEpg(ef, src.tz, src.chans, profile)
+                    val eids = src.chans.map { Iptv.matchEid(e, it) }
+                    val m = publish(eids, e.map)
+                    try { EpgCache.save(cf, key, ef.lastModified(), ckeys, eids, e.map) } catch (x: Exception) { cf.delete() }
+                    return m
                 }
-                if (m <= 0 && !downloaded) { try { download(); m = parseAndPublish() } catch (ex: Exception) { if (m < 0) throw ex } }
-            } catch (ex: Throwable) {
-                l.onError(ex)
+                try {
+                    var shown = false
+                    var inSync = false
+                    if (!force && cf.exists()) {
+                        try {
+                            val c = EpgCache.load(cf, key)
+                            if (c != null) {
+                                val byKey = HashMap<String, String>()
+                                c.chKeys.forEachIndexed { i, k -> byKey[k] = c.eids[i] }
+                                publish(ckeys.map { byKey[it] ?: "" }, c.map)
+                                shown = true
+                                anyPublished = true
+                                inSync = ef.exists() && c.src == ef.lastModified() && ckeys.all { byKey.containsKey(it) }
+                            }
+                        } catch (x: Exception) { cf.delete() }
+                    }
+                    val canParse = ef.exists()
+                    val fresh = !force && canParse && System.currentTimeMillis() - ef.lastModified() < EPG_MAX_AGE_MS
+                    if (shown && inSync && fresh) continue
+                    if (!fresh) {
+                        try {
+                            Iptv.download(eu, ef)
+                            downloaded = true
+                        } catch (dl: Exception) {
+                            if (shown) continue   // не скачалось — остаёмся на кэше этого источника
+                            if (!canParse) throw dl
+                        }
+                    }
+                    if (shown && inSync && !downloaded) continue
+                    var m = try { parseAndPublish() } catch (ex: Exception) {
+                        if (downloaded) { ef.delete(); throw ex }   // битый файл: в следующий раз скачаем заново
+                        -1
+                    }
+                    if (m > 0) anyPublished = true
+                    if (m <= 0 && !downloaded) { try { Iptv.download(eu, ef); downloaded = true; m = parseAndPublish(); if (m > 0) anyPublished = true } catch (ex: Exception) { if (m < 0) throw ex } }
+                } catch (ex: Exception) {
+                    // Один недоступный источник не должен ронять программу остальных.
+                    if (!anyPublished && all.size == 1) l.onError(ex)
+                }
             }
+            if (!anyPublished && !haveData) l.onNoUrl()
         }
     }
+
+    /** Несколько адресов в одном поле перечисляются через запятую (или пробел после запятой). */
+    fun splitEpgUrls(raw: String): List<String> = raw.split(',')
+        .map { it.trim() }
+        .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        .distinct()
 
     companion object {
         /** Файл программы старше этого возраста скачивается заново. */

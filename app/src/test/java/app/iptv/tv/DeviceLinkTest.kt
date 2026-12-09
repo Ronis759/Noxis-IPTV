@@ -111,4 +111,13 @@ class DeviceLinkTest {
         assertEquals("a b c", DeviceLink.cleanName(" a\tb\nc\r "))
         assertEquals(DeviceLink.NAME_MAX, DeviceLink.cleanName("x".repeat(500)).length)
     }
+
+    @Test fun epg_url_is_not_truncated_to_name_limit() {
+        val longEpg = "https://example.com/epg/" + "a".repeat(200) + ".xml.gz"
+        assertTrue(longEpg.length > DeviceLink.NAME_MAX)
+        val item = DeviceLink.Item("Плейлист", "https://example.com/a.m3u", longEpg)
+        val decoded = DeviceLink.decodePayload(DeviceLink.encodePayload(listOf(item))).single()
+        assertEquals(longEpg, decoded.epg)
+        assertEquals(DeviceLink.EPG_MAX, DeviceLink.cleanEpg("x".repeat(5000)).length)
+    }
 }
