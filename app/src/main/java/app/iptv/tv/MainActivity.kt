@@ -319,7 +319,9 @@ class MainActivity : Activity() {
         } else ""
         tvStat.text = L.f("Программа передач: {0}{1}", L.t(epgStatus), whenText)
     }
-    @Volatile private var loadGen = 0      // номер текущей загрузки плейлиста: устаревшие потоки ничего не публикуют
+    // Номер текущей загрузки плейлиста: устаревшие потоки ничего не публикуют.
+    // AtomicInteger — инкремент должен быть атомарным, иначе два потока получат одно поколение.
+    private val loadGen = java.util.concurrent.atomic.AtomicInteger(0)
     private var started = false            // между onStart и onStop
     private var askedStorage = false      // разрешение на запись в «Загрузки» (Android 6–9) уже запрашивали
     private var restoring = false          // настройки восстановлены из файла: onStop не должен затирать их своими данными
@@ -1468,7 +1470,7 @@ class MainActivity : Activity() {
                     prefs.edit().putString("epg", etEpg.text.toString().trim()).putInt("tzm", tzv).apply()
                     persistEpgFields()
                     pushDeviceAsync()
-                    val cs = chans; val g = loadGen
+                    val cs = chans; val g = loadGen.get()
                     Thread { loadEpgNow(cs, plEpgUrl, true, tzv, g) }.start()
                 }
             }
@@ -2727,7 +2729,7 @@ class MainActivity : Activity() {
             toast(L.t("Загрузка программы передач…"))
             epgStatus = L.t("загрузка…")
                     refreshEpgStat()
-            val cs = chans; val g = loadGen
+            val cs = chans; val g = loadGen.get()
             Thread { loadEpgNow(cs, plEpgUrl, false, newTz, g, silent = false) }.start()
             return 1
         }
@@ -4853,7 +4855,7 @@ class MainActivity : Activity() {
                     toast(L.t("Загрузка программы передач…"))
                     epgStatus = L.t("загрузка…"); refreshEpgStat()
                     pushDeviceAsync()
-                    val cs = chans; val g = loadGen; val tz = tzMin()
+                    val cs = chans; val g = loadGen.get(); val tz = tzMin()
                     Thread { loadEpgNow(cs, plEpgUrl, true, tz, g) }.start()
                 }
             },
@@ -5431,7 +5433,7 @@ class MainActivity : Activity() {
             // программа к моменту смены темы ещё не успела загрузиться — берём её из кэша (быстро, без скачивания)
             epgStatus = L.t("загрузка…")
                     refreshEpgStat()
-            val cs = chans; val g = loadGen; val tz = tzMin(); val pe = plEpgUrl
+            val cs = chans; val g = loadGen.get(); val tz = tzMin(); val pe = plEpgUrl
             Thread { loadEpgNow(cs, pe, false, tz, g) }.start()
         }
     }
@@ -5443,7 +5445,7 @@ class MainActivity : Activity() {
      * и итоговое сообщение (ручное обновление). При запуске и возврате в приложение всё тихо.
      */
     private fun loadAll(force: Boolean = false, announce: Boolean = true) {
-        val gen = ++loadGen   // результаты более ранних загрузок будут отброшены
+        val gen = loadGen.incrementAndGet()   // результаты более ранних загрузок будут отброшены
         val pl = prefs.getString("pl", "") ?: ""
         val tz = tzMin()
         // программа остаётся на экране, пока грузится плейлист; сбрасываем её только при переходе на другой плейлист
@@ -5464,7 +5466,7 @@ class MainActivity : Activity() {
                         }.let { Iptv.assignKeys(it) }
                         val cachedEpgUrl = cached.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
                         runOnUiThread {
-                            if (gen != loadGen || isFinishing || isDestroyed || chans.isNotEmpty()) return@runOnUiThread
+                            if (gen != loadGen.get() || isFinishing || isDestroyed || chans.isNotEmpty()) return@runOnUiThread
                             applyChannels(cachedChannels, "", quiet = true)
                             Session.chans = chans; Session.groups = groups; Session.pl = pl; Session.plEpgUrl = cachedEpgUrl
                         }
@@ -5485,7 +5487,7 @@ class MainActivity : Activity() {
                 val epgUrl = loaded.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
                 val fromCache = loaded.any { it.second.fromCache }
                 val failed = srcKeys.size - loaded.size
-                if (gen != loadGen) return@Thread
+                if (gen != loadGen.get()) return@Thread
                 // тот же список, что уже показан из кэша, — не перерисовываем его и не перезапускаем канал
                 val same = cachedChannels.isNotEmpty() && cachedChannels.size == channels.size &&
                     cachedChannels.indices.all { cachedChannels[it].name == channels[it].name && cachedChannels[it].url == channels[it].url }
@@ -5500,16 +5502,16 @@ class MainActivity : Activity() {
                     else -> L.f("Каналов: {0}", channels.size)
                 } + if (failed > 0) L.f(" · не загружено источников: {0}", failed) else ""
                 runOnUiThread {
-                    if (gen != loadGen || isFinishing || isDestroyed) return@runOnUiThread
+                    if (gen != loadGen.get() || isFinishing || isDestroyed) return@runOnUiThread
                     applyChannels(channels, msg, quiet = cachedChannels.isNotEmpty())
                     Session.chans = chans; Session.groups = groups; Session.pl = pl; Session.plEpgUrl = epgUrl
                 }
-                if (gen != loadGen) return@Thread
+                if (gen != loadGen.get()) return@Thread
                 plEpgUrl = epgUrl
                 loadEpgNow(channels, epgUrl, force, tz, gen)
             } catch (e: Exception) {
                 runOnUiThread {
-                    if (gen != loadGen || isFinishing || isDestroyed || !isCurrent() || chans.isNotEmpty()) return@runOnUiThread
+                    if (gen != loadGen.get() || isFinishing || isDestroyed || !isCurrent() || chans.isNotEmpty()) return@runOnUiThread
                     toast(L.t("Ошибка: ") + Iptv.safeMsg(e)); openSetup()
                 }
             }
@@ -5537,7 +5539,7 @@ class MainActivity : Activity() {
         }.ifEmpty { listOf(EpgSource(global, chs, tzs[global] ?: tzMin())) }
     }
 
-    private fun loadEpgNow(chs: List<Channel>, plEpg: String, force: Boolean, tz: Int, gen: Int = loadGen, silent: Boolean = !force, haveData: Boolean = false) {
+    private fun loadEpgNow(chs: List<Channel>, plEpg: String, force: Boolean, tz: Int, gen: Int = loadGen.get(), silent: Boolean = !force, haveData: Boolean = false) {
         val profile = EpgProfile.current(prefs)
         repo.loadEpg(epgSources(chs, plEpg), force, tz, object : EpgListener {
             override fun onNoUrl() {
@@ -5551,7 +5553,7 @@ class MainActivity : Activity() {
             override fun onEpg(eids: List<String>, map: Map<String, List<Prog>>, matched: Int) {
                 val total = map.values.sumOf { it.size }
                 runOnUiThread {
-                    if (gen != loadGen || isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
+                    if (gen != loadGen.get() || isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
                     epg = map
                     Session.epg = map
                     epgUpdatedAt = System.currentTimeMillis() / 1000
@@ -5570,7 +5572,7 @@ class MainActivity : Activity() {
 
             override fun onError(e: Throwable) {
                 runOnUiThread {
-                    if (gen != loadGen || isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
+                    if (gen != loadGen.get() || isFinishing || isDestroyed || !isCurrent()) return@runOnUiThread
                     // тихое обновление не трогает уже показанную программу и ничего не сообщает
                     if (silent && epg.isNotEmpty()) return@runOnUiThread
                     epgStatus = L.t("ошибка: ") + Iptv.safeMsg(e) + (if (e.message?.contains("403") == true) L.t(" — сервер отклонил запрос; проверьте ссылку в браузере или задайте User-Agent в настройках") else "")
@@ -5672,7 +5674,7 @@ class MainActivity : Activity() {
     private fun refreshEpgQuietly() {
         val cs = chans
         if (cs.isEmpty() || !epgBusy.compareAndSet(false, true)) return
-        val g = loadGen; val tz = tzMin(); val pe = plEpgUrl; val have = epg.isNotEmpty()
+        val g = loadGen.get(); val tz = tzMin(); val pe = plEpgUrl; val have = epg.isNotEmpty()
         Thread {
             try { loadEpgNow(cs, pe, false, tz, g, silent = true, haveData = have) } finally { epgBusy.set(false) }
         }.start()
