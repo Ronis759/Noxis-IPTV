@@ -67,9 +67,11 @@ object EpgCache {
                 if (!tmp.renameTo(cf)) throw java.io.IOException("rename failed")
             }
         } catch (e: Exception) {
-            // При любой ошибке удаляем временный файл
-            tmp.delete()
             throw e
+        } finally {
+            // Удаляем временный файл при любом исходе: после успешного rename его уже нет,
+            // а при прерывании записи (исключение, OutOfMemoryError) он не должен остаться на диске.
+            tmp.delete()
         }
     }
 
