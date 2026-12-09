@@ -593,7 +593,11 @@ class MainActivity : Activity() {
         history.addAll((prefs.getString("hist", "") ?: "").split("\n").filter { it.isNotEmpty() })
         for (ln in (prefs.getString("resume", "") ?: "").split("\n")) {
             val i = ln.indexOf('|')
-            if (i > 0) ln.substring(0, i).toLongOrNull()?.let { resume[ln.substring(i + 1)] = it }
+            // Ключ после '|' может отсутствовать (например, строка «12345|» от старой или
+            // повреждённой настройки) — substring(i + 1) без проверки уронил бы приложение при старте.
+            if (i > 0 && i + 1 < ln.length) {
+                ln.substring(0, i).toLongOrNull()?.let { resume[ln.substring(i + 1)] = it }
+            }
         }
         panelDim = prefs.getInt("dim", 70).coerceIn(DIM_MIN, 100)
         repo = Repository(this, prefs)
