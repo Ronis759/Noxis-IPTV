@@ -187,15 +187,58 @@ object DeviceLink {
         return if (i == start) null else s.substring(start, i).toLongOrNull()
     }
 
-    /** Строка из JSON по ключу (без экранирования — base64 и имена без кавычек). */
+    /**
+     * Строка из JSON по ключу. Раньше бралась до первой кавычки и заменяла escape-последовательности
+     * в неверном порядке: имя с `\"` или `\\` разбиралось неверно, а `\n`/`\uXXXX` не понимались вовсе.
+     * bases64-поле `data` и так содержит только безопасные символы, но парсер должен быть корректным
+     * для всех полей ответа.
+     */
     private fun jsonStr(s: String, key: String): String? {
         val k = "\"$key\":\""
         val at = s.indexOf(k)
         if (at < 0) return null
-        val start = at + k.length
-        val end = s.indexOf('"', start)
-        if (end < 0) return null
-        return s.substring(start, end).replace("\\\"", "\"").replace("\\\\", "\\")
+        var i = at + k.length
+        val result = StringBuilder()
+        var escaped = false
+        while (i < s.length) {
+            val c = s[i]
+            if (escaped) {
+                when (c) {
+                    '"' -> result.append('"')
+                    '\\' -> result.append('\\')
+                    '/' -> result.append('/')
+                    'n' -> result.append('\n')
+                    'r' -> result.append('\r')
+                    't' -> result.append('\t')
+                    'b' -> result.append('\b')
+                    'f' -> result.append('\u000C')
+                    'u' -> {
+                        if (i + 4 >= s.length) return null
+                        val hex = s.substring(i + 1, i + 5)
+                        val code = hex.toIntOrNull(16) ?: return null
+                        i += 4
+                        // Суррогатная пара (эмодзи и редкие символы): старший код + младший код.
+                        if (code in 0xD800..0xDBFF && i + 6 < s.length && s[i + 1] == '\\' && s[i + 2] == 'u') {
+                            val low = s.substring(i + 3, i + 7).toIntOrNull(16) ?: return null
+                            if (low in 0xDC00..0xDFFF) {
+                                result.append(Character.toChars(0x10000 + ((code - 0xD800) shl 10) + (low - 0xDC00)))
+                                i += 6
+                            } else result.append(code.toChar())
+                        } else result.append(code.toChar())
+                    }
+                    else -> return null // Некорректный escape — лучше вернуть null, чем молча испортить данные.
+                }
+                escaped = false
+            } else {
+                when (c) {
+                    '"' -> return result.toString()
+                    '\\' -> escaped = true
+                    else -> result.append(c)
+                }
+            }
+            i++
+        }
+        return null // Незакрытая строка.
     }
 
     /**

@@ -88,6 +88,15 @@ class DeviceLinkTest {
         assertEquals(items, device.items)
     }
 
+    @Test fun json_str_parses_escapes() {
+        // Имя с экранированными кавычками, слешем, \n, \t и \uXXXX должно разбираться корректно.
+        // Данные `data` — base64 (без спецсимволов), поэтому достаточно проверить поле name.
+        val payload = "{\"rev\":3,\"updated\":123,\"name\":\"A\\\"B\\\\C\\nD\\tE\\u0416\",\"data\":\"\"}"
+        val device = DeviceLink.parseDevice(payload)
+        assertNotNull(device)
+        assertEquals("A\"B\\C\nD\tE\u0416", device!!.name)
+    }
+
     @Test fun parse_device_handles_missing_and_broken() {
         assertNull(DeviceLink.parseDevice(null))
         assertNull(DeviceLink.parseDevice(""))
