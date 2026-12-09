@@ -161,7 +161,9 @@ class MainActivity : Activity() {
     private var linkIcon: ImageView? = null
     private var linkLabel: TextView? = null
     /** Код передачи с телефона: пока не null — опрашиваем Firebase. */
-    @Volatile private var codePollCode: String? = null
+    // Код привязки читается и сбрасывается из разных потоков; AtomicReference даёт видимость
+    // и не позволяет застать половинчатое состояние при сбросе (stopCodePoll).
+    private val codePollCode = java.util.concurrent.atomic.AtomicReference<String?>(null)
     private var codePollStart = 0L
     private var codeStatus: TextView? = null
     private var codeTimer: TextView? = null
@@ -173,7 +175,7 @@ class MainActivity : Activity() {
     private val codeTick = object : Runnable {
         override fun run() {
             val t = codeTimer ?: return
-            val code = codePollCode ?: return
+            val code = codePollCode.get() ?: return
             val left = DeviceLink.TTL_MS - (System.currentTimeMillis() - codePollStart)
             if (left <= 0) {
                 t.text = L.t("Код истёк")
@@ -3837,7 +3839,7 @@ class MainActivity : Activity() {
     /** Закрыть собственное окно источников. Незавершённый код передачи тоже убираем. */
     private fun closeAppDlg() {
         val o = appDlg
-        val code = codePollCode
+        val code = codePollCode.get()
         stopCodePoll()
         codeStatus = null
         if (o != null) { appDlg = null; root.removeView(o); appDlgItems.clear(); appDlgNavRebuild = null; urlsDialogAsk = null; urlsDialogCancelAsk = null; urlsDialogNav = null; urlsDialogHideKeyboard = null }
@@ -4487,7 +4489,7 @@ class MainActivity : Activity() {
         showOverlayDialog("", scroll, 0, false, 500, true,
             L.t("Закрыть") to { closeAppDlg() })
         codeStatus = status
-        codePollCode = code
+        codePollCode.set(code)
         codePollStart = System.currentTimeMillis()
         ui.removeCallbacks(codeTick)
         ui.postDelayed(codeTick, 0)
@@ -4502,7 +4504,7 @@ class MainActivity : Activity() {
                     .putString("devsig", items.joinToString("\n") { it.name + "\t" + it.url + "\t" + it.epg })
                     .apply()
                 ui.post {
-                    if (codePollCode == code) {
+                    if (codePollCode.get() == code) {
                         codeStatus?.text = L.t("Жду привязки…")
                         ui.postDelayed(codePoll, 0)
                     } else Thread { DeviceLink.removePair(code) }.start()
@@ -4510,7 +4512,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 val why = e.message ?: L.t("Не удалось создать код. Проверьте интернет.")
                 ui.post {
-                    if (codePollCode == code) {
+                    if (codePollCode.get() == code) {
                         stopCodePoll()
                         codeStatus?.text = why
                     }
@@ -4521,7 +4523,7 @@ class MainActivity : Activity() {
 
     /** Один шаг опроса: раз в 2 секунды ждём, пока браузер привяжется по коду. */
     private fun pollCode() {
-        val code = codePollCode ?: return
+        val code = codePollCode.get() ?: return
         if (isFinishing || isDestroyed || !isCurrent() || appDlg == null) {
             stopCodePoll()
             return
@@ -4541,7 +4543,7 @@ class MainActivity : Activity() {
                 why = e.message
             }
             ui.post {
-                if (codePollCode != code) return@post
+                if (codePollCode.get() != code) return@post
                 when {
                     why != null -> codeStatus?.text = L.t("Нет связи с облаком. Проверяем ещё…")
                     state is DeviceLink.PairState.Ready -> {
@@ -4565,7 +4567,7 @@ class MainActivity : Activity() {
                     }
                     else -> codeStatus?.text = L.t("Жду привязки…")
                 }
-                if (codePollCode == code) ui.postDelayed(codePoll, 2000)
+                if (codePollCode.get() == code) ui.postDelayed(codePoll, 2000)
             }
         }.start()
     }
@@ -4585,7 +4587,7 @@ class MainActivity : Activity() {
 
     /** Останавливает опрос и отсчёт. Временную ветку удаляет вызывающий код. */
     private fun stopCodePoll() {
-        codePollCode = null
+        codePollCode.set(null)
         ui.removeCallbacks(codePoll)
         ui.removeCallbacks(codeTick)
         codeTimer = null
@@ -6010,7 +6012,7 @@ class MainActivity : Activity() {
         // перепланируют заново. Исключение — ввод кода привязки: пользователь уходит в браузер
         // вводить код, поэтому его опрос должен продолжиться и после сворачивания приложения.
         ui.removeCallbacksAndMessages(null)
-        if (codePollCode != null) ui.postDelayed(codeTick, 0)
+        if (codePollCode.get() != null) ui.postDelayed(codeTick, 0)
         player.playWhenReady = false
     }
     override fun onStart() {
