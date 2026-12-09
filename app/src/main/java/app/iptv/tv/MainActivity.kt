@@ -90,6 +90,9 @@ private const val SRC_SEP = "\u0001"
 @UnstableApi
 class MainActivity : Activity() {
     private lateinit var player: ExoPlayer
+    /** Слушатели плеера хранятся в полях, чтобы их можно было снять в onDestroy (иначе утечка Activity). */
+    private lateinit var playbackListener: Player.Listener
+    private lateinit var tracksListener: Player.Listener
     private lateinit var pv: PlayerView
     private lateinit var root: FrameLayout
     private lateinit var hudBox: LinearLayout
@@ -502,7 +505,7 @@ class MainActivity : Activity() {
             .setMediaCodecSelector(selector)
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory), extractors)).build()
-        player.addListener(object : Player.Listener {
+        playbackListener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 ui.removeCallbacks(stallRun)
                 ui.removeCallbacks(showBuf); bufView.visibility = View.GONE
@@ -546,12 +549,14 @@ class MainActivity : Activity() {
                 if ((arch == null || netErr) && scheduleRetry()) return
                 toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
             }
-        })
-        player.addListener(object : Player.Listener {
+        }
+        tracksListener = object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 if (hudBox.visibility == View.VISIBLE) updateStreamBadges()
             }
-        })
+        }
+        player.addListener(playbackListener)
+        player.addListener(tracksListener)
         // TextureView вместо SurfaceView: из кадра делается размытие под панелями — всегда при включённом стекле
         Glass.frostVideo = Glass.on
         pv = if (Glass.frostVideo) (layoutInflater.inflate(R.layout.player_view, root, false) as PlayerView) else PlayerView(this)
@@ -5996,7 +6001,11 @@ class MainActivity : Activity() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)  // Очистить ВСЕ callbacks Handler'а для предотвращения утечек
         Iptv.onUa = null
-        if (::player.isInitialized) player.release()
+        if (::player.isInitialized) {
+            if (::playbackListener.isInitialized) player.removeListener(playbackListener)
+            if (::tracksListener.isInitialized) player.removeListener(tracksListener)
+            player.release()
+        }
     }
 
 }
