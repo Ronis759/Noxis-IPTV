@@ -88,6 +88,18 @@ class DeviceLinkTest {
         assertEquals(items, device.items)
     }
 
+    @Test fun parse_device_rejects_oversized_decoded_data() {
+        // Более 64 КБ распакованных данных должно отклоняться, даже если сам JSON формально корректен.
+        val huge = "x".repeat(DeviceLink.MAX_BYTES.toInt() + 1024)
+        val body = "{\"rev\":1,\"updated\":2,\"name\":\"big\",\"data\":\"${CloudBackup.encode(huge.toByteArray(Charsets.UTF_8))}\"}"
+        try {
+            DeviceLink.parseDevice(body)
+            org.junit.Assert.fail("ожидался LinkError")
+        } catch (e: DeviceLink.LinkError) {
+            assertEquals("Данные с сервера слишком большие", e.message)
+        }
+    }
+
     @Test fun redact_url_hides_pair_code_and_device_id() {
         val pair = DeviceLink.pairUrl("AB3K9Z")
         val device = DeviceLink.deviceUrl(testId)

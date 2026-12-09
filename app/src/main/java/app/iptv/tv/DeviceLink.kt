@@ -158,7 +158,11 @@ object DeviceLink {
         val name = jsonStr(b, "name") ?: ""
         val data = jsonStr(b, "data") ?: return null
         val text = try {
-            String(CloudBackup.decode(data), Charsets.UTF_8)
+            val decoded = CloudBackup.decode(data)
+            // Лимит JSON (MAX_BYTES) ограничивает Base64-строку, но не распакованные данные:
+            // если формат изменится (например, появится сжатие), большой blob съест всю память.
+            if (decoded.size > MAX_BYTES) throw LinkError(L.t("Данные с сервера слишком большие"))
+            String(decoded, Charsets.UTF_8)
         } catch (e: IllegalArgumentException) {
             throw LinkError(L.t("Плейлисты с сервера повреждены"))
         }
