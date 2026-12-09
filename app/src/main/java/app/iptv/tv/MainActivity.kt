@@ -400,6 +400,62 @@ class MainActivity : Activity() {
             showPlayerDiagnostic(player.playerError, lastUrl)
         }
     }
+
+    /* ---------- ТЕСТОВАЯ СБОРКА: журнал событий плеера для диагностики ---------- */
+    private val diagEvents = ArrayDeque<String>()
+    private var diagStartMs = 0L
+
+    private fun diagLog(s: String) {
+        val nowMs = System.currentTimeMillis()
+        if (diagStartMs == 0L) diagStartMs = nowMs
+        val sec = (nowMs - diagStartMs) / 1000.0
+        diagEvents.addLast(String.format(java.util.Locale.US, "%5.1f с · %s", sec, s))
+        while (diagEvents.size > 25) diagEvents.removeFirst()
+    }
+
+    private val diagAnalytics = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+        override fun onRenderedFirstFrame(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            output: Any, renderTimeMs: Long
+        ) { diagLog("первый кадр, задержка $renderTimeMs мс") }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long
+        ) { diagLog("видео-декодер: $decoderName") }
+
+        override fun onAudioDecoderInitialized(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long
+        ) { diagLog("аудио-декодер: $decoderName") }
+
+        override fun onDroppedVideoFrames(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            droppedFrames: Int, elapsedMs: Long
+        ) { diagLog("пропущено кадров: $droppedFrames") }
+
+        override fun onAudioUnderrun(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long
+        ) { diagLog("звук: нехватка данных") }
+
+        override fun onVideoDisabled(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            decoderCounters: androidx.media3.exoplayer.DecoderCounters
+        ) { diagLog("видео отключено") }
+
+        override fun onAudioDisabled(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            decoderCounters: androidx.media3.exoplayer.DecoderCounters
+        ) { diagLog("звук отключён") }
+
+        override fun onLoadError(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+            error: java.io.IOException, wasCanceled: Boolean
+        ) { diagLog("ошибка загрузки: ${error.javaClass.simpleName}: ${error.message}") }
+    }
     private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock() }
     // пока виден инфобар в архиве / при перемотке — полоса прогресса следует за позицией воспроизведения
     private val seekTick: Runnable = object : Runnable {
@@ -573,6 +629,7 @@ class MainActivity : Activity() {
         }
         player.addListener(playbackListener)
         player.addListener(tracksListener)
+        player.addAnalyticsListener(diagAnalytics)   // ТЕСТОВАЯ СБОРКА
         // TextureView вместо SurfaceView: из кадра делается размытие под панелями — всегда при включённом стекле
         Glass.frostVideo = Glass.on
         pv = if (Glass.frostVideo) (layoutInflater.inflate(R.layout.player_view, root, false) as PlayerView) else PlayerView(this)
@@ -3093,6 +3150,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(showBuf); bufView.visibility = View.GONE
         retries = 0
         readyMode = null
+        diagEvents.clear(); diagStartMs = 0L   // ТЕСТОВАЯ СБОРКА: новый канал — новый журнал
         playUrl(url)
     }
 
@@ -5032,6 +5090,10 @@ class MainActivity : Activity() {
             appendLine("HLS-фолбэк: $triedHls; поток работал: $readyMode; архив: ${arch != null}; повторов: $retries")
             val tracks = trackInfo()
             if (tracks.isNotEmpty()) append(tracks)
+            if (diagEvents.isNotEmpty()) {
+                appendLine("События плеера:")
+                for (e in diagEvents) appendLine("  $e")
+            }
         }
         // Проверка ссылки — в фоне: сеть может отвечать медленно.
         Thread {
@@ -5046,10 +5108,33 @@ class MainActivity : Activity() {
                         copyCode(text)
                         toast(L.t("Данные скопированы"))
                     })
+                    .setNeutralButton("Ещё тесты") { _, _ -> showTrackTests() }
                     .setNegativeButton("OK", null)
                     .show()
             }
         }.apply { isDaemon = true; name = "diag-probe" }.start()
+    }
+
+    /**
+     * ТЕСТОВАЯ СБОРКА: повтор канала без звука и без видео. Если «только видео» идёт,
+     * а «только звук» нет — виноват аудиокодек (здесь MP2), и наоборот.
+     */
+    private fun showTrackTests() {
+        if (isFinishing || isDestroyed || !isCurrent()) return
+        val items = arrayOf("Без звука (только видео)", "Без видео (только звук)", "Как обычно")
+        android.app.AlertDialog.Builder(this, R.style.GlassDialog)
+            .setTitle(L.t("Проверка дорожек"))
+            .setItems(items) { _, which ->
+                val audio = which != 0
+                val video = which != 1
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, !audio)
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, !video)
+                    .build()
+                toast(L.t("Запущено: ") + items[which])
+                startUrl(lastUrl)
+            }
+            .show()
     }
 
     /** Состояние плеера одной строкой. */
@@ -5077,8 +5162,11 @@ class MainActivity : Activity() {
                     else -> "Дорожка"
                 }
                 sb.append(kind).append(": ").append(f.sampleMimeType ?: "?")
+                if (!f.codecs.isNullOrEmpty()) sb.append(" [").append(f.codecs).append(']')
                 if (f.width > 0) sb.append(" · ").append(f.width).append('x').append(f.height)
                 if (f.channelCount > 0) sb.append(" · каналов: ").append(f.channelCount)
+                sb.append(if (g.isSelected) " · выбрано" else " · не выбрано")
+                sb.append(if (g.isSupported) " · декодер есть" else " · ДЕКОДЕРА НЕТ")
                 sb.append('\n')
             }
         } catch (_: Throwable) { }
@@ -5102,15 +5190,28 @@ class MainActivity : Activity() {
      * куда ведёт редирект и отдаётся ли плейлист/видео вообще.
      */
     private fun probeUrl(url: String): String {
-        return try {
+        val out = StringBuilder()
+        try {
+            probeOne(url, 0, out)
+        } catch (e: Throwable) {
+            out.append("Проверка ссылки: ошибка ${e.javaClass.simpleName}: ${e.message ?: "—"}\n")
+        }
+        return out.toString()
+    }
+
+    /**
+     * [depth]: 0 — сама ссылка, 1 — вариант плейлиста, 2 — первый сегмент.
+     * Так видно не только ответ сервера, но и доходят ли руки до самого видео.
+     */
+    private fun probeOne(url: String, depth: Int, out: StringBuilder) {
+        val label = when (depth) { 0 -> "Ссылка"; 1 -> "Вариант"; else -> "Сегмент" }
         val ua = Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }
         var link = java.net.URL(url)
-        val out = StringBuilder()
         var redirects = 0
         var downgrade = false
         while (true) {
             val conn = link.openConnection() as? java.net.HttpURLConnection
-                ?: return "Проверка ссылки: это не HTTP-адрес\n"
+            if (conn == null) { out.append("$label: это не HTTP-адрес\n"); return }
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
@@ -5120,26 +5221,30 @@ class MainActivity : Activity() {
                 conn.responseCode
             } catch (e: Throwable) {
                 conn.disconnect()
-                return "Проверка ссылки: ошибка ${e.javaClass.simpleName}: ${e.message ?: "—"}\n"
+                out.append("$label: ошибка ${e.javaClass.simpleName}: ${e.message ?: "—"}\n")
+                return
             }
             if (code in 300..399) {
                 val loc = conn.getHeaderField("Location").orEmpty()
-                out.append("Редирект: ").append(code).append(" → ").append(if (loc.isEmpty()) "—" else loc).append('\n')
+                out.append("$label: редирект ").append(code).append(" → ")
+                    .append(if (loc.isEmpty()) "—" else maskUrl(loc)).append('\n')
                 conn.disconnect()
-                if (loc.isEmpty() || redirects >= 5) break
+                if (loc.isEmpty() || redirects >= 5) return
                 val next = java.net.URL(link, loc)
                 if (link.protocol == "https" && next.protocol == "http") downgrade = true
                 link = next
                 redirects++
                 continue
             }
-            out.append("Проверка ссылки: HTTP ").append(code).append('\n')
-            out.append("Тип ответа: ").append(conn.contentType ?: "—").append('\n')
-            conn.getHeaderField("Content-Length")?.let { out.append("Размер: ").append(it).append('\n') }
-            conn.getHeaderField("Server")?.let { out.append("Сервер: ").append(it).append('\n') }
+            out.append(label).append(": HTTP ").append(code)
+            conn.contentType?.let { out.append(" · ").append(it) }
+            conn.getHeaderField("Content-Length")?.let { out.append(" · ").append(it).append(" байт") }
+            out.append('\n')
+            if (downgrade) out.append("ВНИМАНИЕ: редирект https → http\n")
+            var body: String? = null
             val ins = try { if (code in 200..299) conn.inputStream else conn.errorStream } catch (_: Throwable) { null }
             if (ins != null) {
-                val buf = ByteArray(512)
+                val buf = ByteArray(if (depth >= 2) 16 else 4096)
                 var n = 0
                 try { n = ins.read(buf) } catch (_: Throwable) { }
                 try { ins.close() } catch (_: Throwable) { }
@@ -5147,24 +5252,37 @@ class MainActivity : Activity() {
                     val bytes = buf.copyOf(n)
                     val text = String(bytes, Charsets.UTF_8)
                     val printable = text.count { it.code in 32..126 || it == '\n' || it == '\r' || it == '\t' }
-                    out.append("Начало ответа:\n")
                     if (printable >= text.length * 8 / 10) {
-                        out.append(text.take(400).replace("\r", ""))
+                        body = text
+                        if (depth >= 2) {
+                            out.append("  первые байты: ")
+                            out.append(bytes.take(8).joinToString(" ") { String.format("%02X", it.toInt() and 0xff) })
+                            out.append('\n')
+                        } else {
+                            out.append("  начало: ").append(text.take(200).replace("\r", "").replace("\n", " | ")).append('\n')
+                        }
                     } else {
-                        out.append("двоичные данные; первые байты: ")
+                        out.append("  двоичные данные; первые байты: ")
                         out.append(bytes.take(8).joinToString(" ") { String.format("%02X", it.toInt() and 0xff) })
-                        if ((bytes[0].toInt() and 0xff) == 0x47) out.append(" (похоже на MPEG-TS)")
+                        if ((bytes[0].toInt() and 0xff) == 0x47) out.append(" (MPEG-TS)")
+                        out.append('\n')
                     }
-                    out.append('\n')
                 }
             }
             conn.disconnect()
-            break
-        }
-        if (downgrade) out.append("ВНИМАНИЕ: редирект https → http (плеер такой сейчас не проходит)\n")
-        out.toString()
-        } catch (e: Throwable) {
-            "Проверка ссылки: ошибка ${e.javaClass.simpleName}: ${e.message ?: "—"}\n"
+            // Плейлист HLS: заглядываем внутрь — вариант и первый сегмент.
+            if (body != null && depth < 2 && body.contains("#EXTM3U")) {
+                val next = body.lineSequence().map { it.trim() }
+                    .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                if (next != null) {
+                    val abs = java.net.URL(link, next).toString()
+                    out.append("  ссылка внутри: ").append(maskUrl(abs)).append('\n')
+                    probeOne(abs, depth + 1, out)
+                } else {
+                    out.append("  (ссылок внутри нет)\n")
+                }
+            }
+            return
         }
     }
 
@@ -6224,6 +6342,7 @@ class MainActivity : Activity() {
         if (::player.isInitialized) {
             if (::playbackListener.isInitialized) player.removeListener(playbackListener)
             if (::tracksListener.isInitialized) player.removeListener(tracksListener)
+            player.removeAnalyticsListener(diagAnalytics)   // ТЕСТОВАЯ СБОРКА
             player.release()
         }
     }
