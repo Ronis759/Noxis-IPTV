@@ -198,7 +198,26 @@ object DeviceLink {
         return s.substring(start, end).replace("\\\"", "\"").replace("\\\\", "\\")
     }
 
-    private fun jsonEsc(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    /**
+     * Экранирование строки для JSON. `cleanName` убирает переводы строк и табуляции, но остальные
+     * управляющие символы (U+0000–U+001F) должны быть экранированы здесь: иначе они испортят JSON
+     * и откроют возможность подменить поля запроса.
+     */
+    private fun jsonEsc(s: String): String = buildString {
+        for (c in s) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                in '\u0000'..'\u001F' -> append("\\u%04x".format(c.code))
+                else -> append(c)
+            }
+        }
+    }
 
     /** Создаёт код привязки и сообщает браузеру ID этого телевизора. Вызывать из фонового потока. */
     fun createPair(code: String, tvId: String) {

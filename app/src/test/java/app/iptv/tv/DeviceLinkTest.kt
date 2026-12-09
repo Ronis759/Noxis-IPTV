@@ -30,6 +30,21 @@ class DeviceLinkTest {
         assertNull(DeviceLink.normalize("ABC0EF"))
     }
 
+    @Test fun name_body_escapes_control_characters() {
+        // Символы U+0000–U+001F (кроме убираемых cleanName) должны экранироваться,
+        // иначе имя устройства испортит JSON запроса к Firebase.
+        val name = "Test\u0001\b\u000C\"}{\"evil\":\"payload"
+        val body = DeviceLink.nameBody(name)
+        assertTrue(body.startsWith("{\"name\":\""))
+        assertTrue(body.endsWith("\"}"))
+        assertFalse(body.contains("\u0001"))
+        assertFalse(body.contains("\b"))
+        assertTrue(body.contains("\\u0001"))
+        assertTrue(body.contains("\\b"))
+        assertTrue(body.contains("\\f"))
+        assertTrue(body.contains("\\\""))
+    }
+
     @Test fun urls_contain_code_and_id() {
         assertTrue(DeviceLink.pairUrl("AB3K9Z").endsWith("/pair/AB3K9Z.json"))
         assertTrue(DeviceLink.deviceUrl(testId).endsWith("/devices/$testId.json"))
