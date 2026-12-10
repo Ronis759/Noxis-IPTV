@@ -140,7 +140,6 @@ class MainActivity : Activity() {
     private lateinit var arInfo: TextView    // тип архива и число дней
     private lateinit var etPl: EditText
     private lateinit var etEpg: EditText   // общий адрес-запасной (вкладка «Телепрограмма»)
-    private lateinit var etTz: EditText    // пояс общего адреса
     private lateinit var epgBox: LinearLayout
     /** Поля «адрес + пояс» для каждого плейлиста во вкладке «Телепрограмма». */
     private data class EpgField(val key: String, val url: EditText, val tz: EditText)
@@ -1488,7 +1487,6 @@ class MainActivity : Activity() {
 
         etPl = field("http://…/playlist.m3u")
         etEpg = field(L.t("пусто = адрес из плейлиста (url-tvg)"))
-        etTz = field(L.t("Часовой пояс, часов от UTC (0, 3, 5.5 или 5:30)")).apply { inputType = InputType.TYPE_CLASS_TEXT }
 
         // ----- Источник -----
         tvSrv = small(tvButton("")).apply {
@@ -1524,7 +1522,7 @@ class MainActivity : Activity() {
                     toast(L.t("Загрузка программы передач…"))
                     epgStatus = L.t("загрузка…")
                     refreshEpgStat()
-                    val tzv = Tz.parse(etTz.text.toString())
+                    val tzv = tzMin()
                     prefs.edit().putString("epg", etEpg.text.toString().trim()).putInt("tzm", tzv).apply()
                     persistEpgFields()
                     pushDeviceAsync()
@@ -1594,7 +1592,7 @@ class MainActivity : Activity() {
 
         // Явный порядок фокуса пультом внутри вкладки «Телепрограмма»:
         // иначе стандартный focusSearch перескакивает field() с шести полей.
-        etEpg.id = View.generateViewId(); etTz.id = View.generateViewId()
+        etEpg.id = View.generateViewId()
         btEpgProfile.id = View.generateViewId(); btType.id = View.generateViewId()
         btEpg.id = View.generateViewId(); btEpgReset.id = View.generateViewId()
         btEpgProfile.nextFocusDownId = btType.id
@@ -2661,7 +2659,6 @@ class MainActivity : Activity() {
         // остаётся запасным — на случай, если плейлистов ещё нет.
         val savedEpg = (prefs.getString("epg", "") ?: "").trim()
         etEpg.setText(if (allPlaylists().isNotEmpty()) epgFromPlaylists() else savedEpg.ifEmpty { epgFromPlaylists() })
-        etTz.setText(Tz.format(tzMin()))
         tvSrv.text = srvLabel()
         tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
             L.t("Подключено к сайту — плейлистами можно управлять в браузере")
@@ -2700,7 +2697,7 @@ class MainActivity : Activity() {
         val newEpg = etEpg.text.toString().trim()
         val ed = prefs.edit()
         if (newPl != oldPl) ed.remove("srvn")   // адрес изменили вручную — имя сервера уже не то
-        ed.putString("pl", newPl).putInt("tzm", Tz.parse(etTz.text.toString())).putString("ct", ctype)
+        ed.putString("pl", newPl).putInt("tzm", tzMin()).putString("ct", ctype)
         // Не трогаем epg, если пользователь его не менял: пустое поле после открытия настроек
         // перезаписывало сохранённый адрес и уходило на сайт.
         if (newEpg != (prefs.getString("epg", "") ?: "")) ed.putString("epg", newEpg)
@@ -2837,7 +2834,7 @@ class MainActivity : Activity() {
         val oldTz = tzMin()
         val newPl = etPl.text.toString().trim()
         val newEpg = etEpg.text.toString().trim()
-        val newTz = Tz.parse(etTz.text.toString())
+        val newTz = tzMin()
         val ed = prefs.edit()
         if (newPl != oldPl) ed.remove("srvn")   // адрес изменили вручную — имя сервера уже не то
         ed.putString("pl", newPl).putInt("tzm", newTz)
@@ -4893,13 +4890,13 @@ class MainActivity : Activity() {
             text = t; textSize = 12f; setTextColor(Theme.gray); setPadding(dp(2), dp(8), dp(2), dp(3))
         }
 
-        // Общий адрес-запасной в тех же полях etEpg/etTz, что использовались раньше,
+        // Общий адрес-запасной в том же поле etEpg, что использовалось раньше,
         // чтобы старые вызовы (applySource/persistSetup) продолжили работать без изменений.
+        // Часовой пояс настраивается в подменю «Телепрограммы из плейлистов».
         epgBox.addView(label(L.t("Ссылка XMLTV (из плейлистов или общая, если у плейлиста не указана)")))
         epgBox.addView(etEpg)
         // Статус загрузки — сразу под полем адреса, чтобы он был виден без прокрутки.
         epgBox.addView(tvStat)
-        epgBox.addView(etTz)
         updateEpgPlaylistsLabel()
         epgBox.addView(btEpgPlaylists)
         epgBox.addView(btEpgProfile)
@@ -4907,8 +4904,8 @@ class MainActivity : Activity() {
         epgBox.addView(btEpg)
         epgBox.addView(btEpgReset)
 
-        // Фокус пультом: общая ссылка -> общий пояс -> кнопка плейлистов -> остальные кнопки.
-        val chain = listOf(etEpg, etTz, btEpgPlaylists, btEpgProfile, btType, btEpg, btEpgReset)
+        // Фокус пультом: общая ссылка -> кнопка плейлистов -> остальные кнопки.
+        val chain = listOf(etEpg, btEpgPlaylists, btEpgProfile, btType, btEpg, btEpgReset)
         chain.forEachIndexed { i, v ->
             if (i > 0) v.nextFocusUpId = chain[i - 1].id
             if (i < chain.size - 1) v.nextFocusDownId = chain[i + 1].id
