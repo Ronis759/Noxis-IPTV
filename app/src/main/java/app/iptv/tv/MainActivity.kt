@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Log
@@ -316,11 +317,22 @@ class MainActivity : Activity() {
     }))
     private fun refreshEpgStat() {
         if (!::tvStat.isInitialized) return
+        val base = L.f("Программа передач: {0}", L.t(epgStatus))
         val whenText = if (epgUpdatedAt > 0 && epgStatus != L.t("загрузка…")) {
             val d = java.text.SimpleDateFormat("d MMMM HH:mm", Locale.getDefault()).format(java.util.Date(epgUpdatedAt * 1000L))
             L.f(" · обновлено {0}", d)
         } else ""
-        tvStat.text = L.f("Программа передач: {0}{1}", L.t(epgStatus), whenText)
+        // Дату и время обновления выделяем акцентным цветом темы.
+        val text = SpannableString(base + whenText)
+        if (whenText.isNotEmpty()) {
+            val from = base.length
+            text.setSpan(
+                android.text.style.ForegroundColorSpan(Theme.accent),
+                from, from + whenText.length,
+                android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        tvStat.text = text
     }
     // Номер текущей загрузки плейлиста: устаревшие потоки ничего не публикуют.
     // AtomicInteger — инкремент должен быть атомарным, иначе два потока получат одно поколение.
@@ -1476,7 +1488,7 @@ class MainActivity : Activity() {
 
         etPl = field("http://…/playlist.m3u")
         etEpg = field(L.t("пусто = адрес из плейлиста (url-tvg)"))
-        etTz = field(L.t("0, 3, 5.5 или 5:30")).apply { inputType = InputType.TYPE_CLASS_TEXT }
+        etTz = field(L.t("Часовой пояс, часов от UTC (0, 3, 5.5 или 5:30)")).apply { inputType = InputType.TYPE_CLASS_TEXT }
 
         // ----- Источник -----
         tvSrv = small(tvButton("")).apply {
@@ -4885,7 +4897,8 @@ class MainActivity : Activity() {
         // чтобы старые вызовы (applySource/persistSetup) продолжили работать без изменений.
         epgBox.addView(label(L.t("Ссылка XMLTV (из плейлистов или общая, если у плейлиста не указана)")))
         epgBox.addView(etEpg)
-        epgBox.addView(label(L.t("Часовой пояс, часов от UTC")))
+        // Статус загрузки — сразу под полем адреса, чтобы он был виден без прокрутки.
+        epgBox.addView(tvStat)
         epgBox.addView(etTz)
         updateEpgPlaylistsLabel()
         epgBox.addView(btEpgPlaylists)
@@ -4893,7 +4906,6 @@ class MainActivity : Activity() {
         epgBox.addView(btType)
         epgBox.addView(btEpg)
         epgBox.addView(btEpgReset)
-        epgBox.addView(tvStat)
 
         // Фокус пультом: общая ссылка -> общий пояс -> кнопка плейлистов -> остальные кнопки.
         val chain = listOf(etEpg, etTz, btEpgPlaylists, btEpgProfile, btType, btEpg, btEpgReset)
