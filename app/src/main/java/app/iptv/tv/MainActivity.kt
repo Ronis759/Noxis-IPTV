@@ -158,6 +158,7 @@ class MainActivity : Activity() {
     private lateinit var tvSrv: Button
     private lateinit var btOpenPlaylist: Button
     private lateinit var btAddPlaylist: Button
+    private lateinit var btRefreshPlaylist: Button   // обновить текущий плейлист по ссылке
     private lateinit var btLinkSite: LinearLayout
     private var linkIcon: ImageView? = null
     private var linkLabel: TextView? = null
@@ -1498,6 +1499,11 @@ class MainActivity : Activity() {
         btAddPlaylist = small(tvButton(L.t("Добавить плейлист"))).apply {
             setOnClickListener { showAddPlaylistDialog() }
         }
+        // Ниже — обновление текущего плейлиста по ссылке: сервер опрашивается заново,
+        // старый список заменяется свежим (кэш не подставляется).
+        btRefreshPlaylist = small(tvButton(L.t("Обновить плейлист"))).apply {
+            setOnClickListener { refreshCurrentPlaylist() }
+        }
         // Третья кнопка: привязка телевизора к сайту (бывшая «Добавить по коду»).
         btLinkSite = tvButtonWithIcon(L.t("Привязать устройство к сайту"), R.drawable.ic_link_off).apply {
             setOnClickListener { showCodeDialog() }
@@ -1820,6 +1826,7 @@ class MainActivity : Activity() {
             addView(label(L.t("Добавить источник")))
             addView(btOpenPlaylist)
             addView(btAddPlaylist)
+            addView(btRefreshPlaylist)
             addView(btLinkSite)
             addView(tvLink)
         }
@@ -5586,6 +5593,19 @@ class MainActivity : Activity() {
      * [force] — обновить программу передач принудительно; [announce] — показывать «Загрузка плейлиста…»
      * и итоговое сообщение (ручное обновление). При запуске и возврате в приложение всё тихо.
      */
+    /** Принудительно обновить текущий плейлист(ы) по ссылке: старый список заменяется свежим с сервера. */
+    private fun refreshCurrentPlaylist() {
+        val pl = prefs.getString("pl", "") ?: ""
+        val keys = (prefs.getString("selected_playlists", null) ?: pl)
+            .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(pl) }
+        val hasUrl = keys.any { !it.startsWith("local") && (it.startsWith("http://", true) || it.startsWith("https://", true)) }
+        if (!hasUrl) {
+            toast(L.t("Текущий плейлист — локальный файл, обновление по ссылке недоступно"))
+            return
+        }
+        loadAll(false, announce = true)
+    }
+
     private fun loadAll(force: Boolean = false, announce: Boolean = true) {
         val gen = loadGen.incrementAndGet()   // результаты более ранних загрузок будут отброшены
         val pl = prefs.getString("pl", "") ?: ""

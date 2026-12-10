@@ -341,6 +341,8 @@ object En {
         "Категория уже существует или имя пустое" to "Category already exists or the name is empty",
         "▣ Добавить в категорию" to "▣ Add to category",
         "Добавить плейлист" to "Add playlist",
+        "Обновить плейлист" to "Refresh playlist",
+        "Текущий плейлист — локальный файл, обновление по ссылке недоступно" to "Current playlist is a local file — refreshing by URL is unavailable",
         "Добавить открытый плейлист" to "Add public playlist",
         "Привязать устройство к сайту" to "Link device to website",
         "Менеджер плейлистов" to "Playlist manager",
