@@ -96,6 +96,8 @@ class MainActivity : Activity() {
     private lateinit var pv: PlayerView
     private lateinit var root: FrameLayout
     private lateinit var hudBox: LinearLayout
+    private lateinit var btHudAudio: TextView   // кнопка выбора звуковой дорожки прямо в инфобаре
+    private lateinit var btHudSubs: TextView   // кнопка выбора субтитров прямо в инфобаре
     private lateinit var hudT: TextView
     private lateinit var hudP: TextView
     private lateinit var hudLeft: TextView
@@ -461,7 +463,11 @@ class MainActivity : Activity() {
     private val seekTick: Runnable = object : Runnable {
         override fun run() { if (hudBox.visibility == View.VISIBLE && arch != null) { updateHudProgress(); ui.postDelayed(this, 500) } }
     }
-    private val hideHud = Runnable { hudBox.visibility = View.GONE; updateClock() }
+    private val hideHud = Runnable {
+        // кнопки дорожек скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || btHudSubs.hasFocus())) currentFocus?.clearFocus()
+        hudBox.visibility = View.GONE; updateClock()
+    }
     /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
     private val okHold = Runnable { okHoldFired = true; expandOsd() }
     // Кружок буферизации: при переключении канала поток ещё ни разу не играл — ждём 3 с,
@@ -781,11 +787,41 @@ class MainActivity : Activity() {
                 b.visibility = View.GONE
             }
         }
+        // Кнопки выбора дорожек прямо в инфобаре: ♫ — звук, ≡ — субтитры.
+        // Фокусируемые: пульт переводит фокус на них кнопкой SOUND, дальше ◄/► и OK.
+        fun hudTrackButton(glyph: String, desc: String): TextView {
+            val b = TextView(this).apply {
+                text = glyph
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = Glass.bg(0x2A shl 24 or 0xFFFFFF, 0x50 shl 24 or 0xFFFFFF, 8f)
+                isFocusable = true
+                isClickable = true
+                contentDescription = desc
+            }
+            return b
+        }
+        btHudAudio = hudTrackButton(L.t("♫"), L.t("Звуковая дорожка"))
+        btHudSubs = hudTrackButton(L.t("≡"), L.t("Субтитры"))
+        btHudAudio.id = View.generateViewId(); btHudSubs.id = View.generateViewId()
+        btHudAudio.nextFocusRightId = btHudSubs.id
+        btHudSubs.nextFocusLeftId = btHudAudio.id
+        btHudAudio.setOnClickListener { showAudio() }
+        btHudSubs.setOnClickListener { showSubs() }
+        val hudTrackBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(btHudAudio, LinearLayout.LayoutParams(-2, -2))
+            addView(btHudSubs, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+        }
         val hudTitleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(hudT, LinearLayout.LayoutParams(0, -2, 1f))
             addView(hudBadges)
+            addView(hudTrackBox, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
         }
         val hudRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -2125,6 +2161,34 @@ class MainActivity : Activity() {
         } else if (a != null) updateHudProgress()
         else { hudBar.visibility = View.GONE; hudLeft.visibility = View.GONE }
         updateStreamBadges()
+        updateHudTrackButtons()
+    }
+
+    /** Подписи кнопок дорожек: выбранный язык звука и состояние субтитров. */
+    private fun updateHudTrackButtons() {
+        fun shortLang(lang: String?): String {
+            if (lang.isNullOrEmpty() || lang == "und") return ""
+            val nm = Locale.forLanguageTag(lang).getDisplayLanguage(Locale.getDefault())
+            return if (nm.isEmpty() || nm.equals(lang, true)) lang.uppercase() else nm.take(3).uppercase()
+        }
+        // звук: язык выбранной дорожки (берём из самих дорожек — так работает и без переопределения)
+        var alang = ""
+        val p = player.trackSelectionParameters
+        for (grp in player.currentTracks.groups) {
+            if (grp.type != C.TRACK_TYPE_AUDIO || !grp.isSelected || grp.length == 0) continue
+            alang = shortLang(grp.getTrackFormat(0).language); break
+        }
+        btHudAudio.text = L.t("♫") + if (alang.isNotEmpty()) " $alang" else ""
+        // субтитры: выключены / язык выбранной дорожки
+        val off = C.TRACK_TYPE_TEXT in p.disabledTrackTypes
+        var slang = ""
+        if (!off) {
+            for (grp in player.currentTracks.groups) {
+                if (grp.type != C.TRACK_TYPE_TEXT || !grp.isSelected || grp.length == 0) continue
+                slang = shortLang(grp.getTrackFormat(0).language); break
+            }
+        }
+        btHudSubs.text = L.t("≡") + if (off) "" else if (slang.isNotEmpty()) " $slang" else " ✔"
     }
 
     /** Обновляет бейджи потока (разрешение, кодеки, битрейт, fps) по текущим трекам ExoPlayer. */
@@ -2592,7 +2656,21 @@ class MainActivity : Activity() {
         when (a) {
             KeyAction.NONE -> {}
             KeyAction.FAV -> cur?.let { toggleFav(it); hud() }
-            KeyAction.SOUND -> openPlayerOptions()
+            KeyAction.SOUND -> {
+                // ТЕСТОВАЯ СБОРКА: когда инфобар на экране, кнопка SOUND переводит фокус
+                // на buttons выбора дорожек; оттуда ◄/► и OK работают стандартно.
+                // Повторное нажатие — на ≡, ещё раз — старое меню «Плеер» (формат, поиск).
+                if (::btHudAudio.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig) {
+                    when {
+                        !btHudAudio.hasFocus() && !btHudSubs.hasFocus() -> {
+                            ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
+                            btHudAudio.requestFocus()
+                        }
+                        btHudAudio.hasFocus() -> btHudSubs.requestFocus()
+                        else -> openPlayerOptions()
+                    }
+                } else openPlayerOptions()
+            }
             KeyAction.ASPECT -> cycleAspect()
             KeyAction.SEARCH -> openSearch()
             KeyAction.SUBS -> showSubs()
@@ -2907,7 +2985,7 @@ class MainActivity : Activity() {
         showChoice(L.t("Плеер"), items, -1) { when (it) { 0 -> showAudio(); 1 -> showSubs(); 2 -> showAspect(); else -> openSearch() } }
     }
 
-    private class TrackOpt(val label: String, val group: Tracks.Group, val idx: Int, val selected: Boolean)
+    private class TrackOpt(val label: String, val group: Tracks.Group, val idx: Int, val selected: Boolean, val supported: Boolean)
 
     private fun trackLabel(f: Format, n: Int): String {
         val lab = f.label?.takeIf { it.isNotEmpty() }
@@ -2926,7 +3004,11 @@ class MainActivity : Activity() {
         val l = ArrayList<TrackOpt>()
         for (g in player.currentTracks.groups) {
             if (g.type != type) continue
-            for (i in 0 until g.length) if (g.isTrackSupported(i)) l.add(TrackOpt(trackLabel(g.getTrackFormat(i), l.size + 1), g, i, g.isTrackSelected(i)))
+            for (i in 0 until g.length) {
+                val sup = g.isTrackSupported(i)
+                val lab = trackLabel(g.getTrackFormat(i), l.size + 1) + if (!sup) " · " + L.t("нет декодера") else ""
+                l.add(TrackOpt(lab, g, i, g.isTrackSelected(i), sup))
+            }
         }
         return l
     }
@@ -2936,6 +3018,7 @@ class MainActivity : Activity() {
         if (o.isEmpty()) { toast(L.t("Звуковые дорожки не найдены (поток ещё не запущен?)")); return }
         showChoice(L.t("Звуковая дорожка"), o.map { it.label }, o.indexOfFirst { it.selected }) { w ->
             val t = o[w]
+            if (!t.supported) { toast(L.t("Для этой дорожки нет декодера")); return@showChoice }
             val lang = t.group.getTrackFormat(t.idx).language?.takeIf { it.isNotEmpty() && it != "und" }
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.idx))
@@ -2960,6 +3043,7 @@ class MainActivity : Activity() {
                 toast(L.t("Субтитры выключены"))
             } else {
                 val t = o[w - 1]
+                if (!t.supported) { toast(L.t("Для этой дорожки нет декодера")); return@showChoice }
                 val lang = t.group.getTrackFormat(t.idx).language?.takeIf { it.isNotEmpty() && it != "und" }
                 b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .setOverrideForType(TrackSelectionOverride(t.group.mediaTrackGroup, t.idx))
@@ -6142,6 +6226,32 @@ class MainActivity : Activity() {
         if (dg >= 0) {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) typeDigit(dg)
             return true
+        }
+        // ТЕСТОВАЯ СБОРКА: фокус на buttons выбора дорожек в инфобаре.
+        // ◄/► переключают ♫ ↔ ≡, OK активирует выбранную кнопку через её OnClickListener,
+        // «Назад» возвращает фокус на экран (дальше — обычная обработка кнопок).
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || btHudSubs.hasFocus())) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) btHudAudio.requestFocus()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) btHudSubs.requestFocus()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    // OK не должен запускать long-press/перемотку — просто жмём кнопку.
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        (currentFocus as? android.widget.TextView)?.performClick()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (e.action == KeyEvent.ACTION_UP) currentFocus?.clearFocus()
+                    return true
+                }
+            }
         }
         // открыта панель описания: ◄ ► листают архив, ▲▼ прокручивают описание, OK включает передачу, «Назад» закрывает
         if (osdBig) {
