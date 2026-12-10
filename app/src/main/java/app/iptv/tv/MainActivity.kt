@@ -96,8 +96,7 @@ class MainActivity : Activity() {
     private lateinit var pv: PlayerView
     private lateinit var root: FrameLayout
     private lateinit var hudBox: LinearLayout
-    private lateinit var btHudAudio: TextView   // кнопка выбора звуковой дорожки прямо в инфобаре
-    private lateinit var btHudSubs: TextView   // кнопка выбора субтитров прямо в инфобаре
+    private lateinit var btHudAudio: TextView   // активный значок ♫ в инфобаре — выбор звука и субтитров
     private lateinit var hudT: TextView
     private lateinit var hudP: TextView
     private lateinit var hudLeft: TextView
@@ -405,7 +404,7 @@ class MainActivity : Activity() {
     }
     private val hideHud = Runnable {
         // кнопки дорожек скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || btHudSubs.hasFocus())) currentFocus?.clearFocus()
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) currentFocus?.clearFocus()
         hudBox.visibility = View.GONE; updateClock()
     }
     /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
@@ -717,49 +716,47 @@ class MainActivity : Activity() {
         badgeBitrate = badge(0xFFFFA94D.toInt())    // битрейт — оранжевый
         badgeFps = badge(0xFFFF7AA2.toInt())        // fps — розовый
         badgeEpg = badge(0xFF8BC34A.toInt())
-        hudBadges = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps, badgeEpg)) {
-                addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
-                b.visibility = View.GONE
-            }
-        }
-        // Кнопки выбора дорожек прямо в инфобаре: ♫ — звук, ≡ — субтитры.
-        // Фокусируемые: пульт переводит фокус на них кнопкой SOUND, дальше ◄/► и OK.
-        fun hudTrackButton(glyph: String, desc: String): TextView {
-            val b = TextView(this).apply {
+        // Активные значки в том же стиле, что и остальные: звук (♫) и телепрограмма (EPG).
+        // При показанном OSD пульт переводит фокус на ♫ кнопкой ►; OK открывает выбор дорожек.
+        // EPG нажатием обновляет программу передач.
+        fun activeBadge(glyph: String, desc: String): TextView {
+            return TextView(this).apply {
                 text = glyph
-                textSize = 13f
+                textSize = 12f
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                background = Glass.bg(0x2A shl 24 or 0xFFFFFF, 0x50 shl 24 or 0xFFFFFF, 8f)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                val fill = (0x3A shl 24) or 0xFFFFFF
+                val hot = (0x66 shl 24) or 0xFFFFFF
+                background = Glass.bg(fill, hot, 7f)
                 isFocusable = true
                 isClickable = true
                 contentDescription = desc
             }
-            return b
         }
-        btHudAudio = hudTrackButton(L.t("♫"), L.t("Звуковая дорожка"))
-        btHudSubs = hudTrackButton(L.t("≡"), L.t("Субтитры"))
-        btHudAudio.id = View.generateViewId(); btHudSubs.id = View.generateViewId()
-        btHudAudio.nextFocusRightId = btHudSubs.id
-        btHudSubs.nextFocusLeftId = btHudAudio.id
+        btHudAudio = activeBadge(L.t("♫"), L.t("Звуковая дорожка и субтитры"))
+        badgeEpg.apply {
+            isFocusable = true
+            isClickable = true
+            contentDescription = L.t("Обновить телепрограмму")
+            setOnClickListener { refreshEpgNow() }
+        }
+        btHudAudio.id = View.generateViewId(); badgeEpg.id = View.generateViewId()
+        btHudAudio.nextFocusRightId = badgeEpg.id
+        badgeEpg.nextFocusLeftId = btHudAudio.id
         btHudAudio.setOnClickListener { showAudio() }
-        btHudSubs.setOnClickListener { showSubs() }
-        val hudTrackBox = LinearLayout(this).apply {
+        hudBadges = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(btHudAudio, LinearLayout.LayoutParams(-2, -2))
-            addView(btHudSubs, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps, btHudAudio, badgeEpg)) {
+                addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+            }
         }
         val hudTitleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(hudT, LinearLayout.LayoutParams(0, -2, 1f))
             addView(hudBadges)
-            addView(hudTrackBox, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
         }
         val hudRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -2102,31 +2099,19 @@ class MainActivity : Activity() {
         updateHudTrackButtons()
     }
 
-    /** Подписи кнопок дорожек: выбранный язык звука и состояние субтитров. */
+    /** Подпись активного значка ♫: выбранный язык звука. */
     private fun updateHudTrackButtons() {
         fun shortLang(lang: String?): String {
             if (lang.isNullOrEmpty() || lang == "und") return ""
             val nm = Locale.forLanguageTag(lang).getDisplayLanguage(Locale.getDefault())
             return if (nm.isEmpty() || nm.equals(lang, true)) lang.uppercase() else nm.take(3).uppercase()
         }
-        // звук: язык выбранной дорожки (берём из самих дорожек — так работает и без переопределения)
         var alang = ""
-        val p = player.trackSelectionParameters
         for (grp in player.currentTracks.groups) {
             if (grp.type != C.TRACK_TYPE_AUDIO || !grp.isSelected || grp.length == 0) continue
             alang = shortLang(grp.getTrackFormat(0).language); break
         }
         btHudAudio.text = L.t("♫") + if (alang.isNotEmpty()) " $alang" else ""
-        // субтитры: выключены / язык выбранной дорожки
-        val off = C.TRACK_TYPE_TEXT in p.disabledTrackTypes
-        var slang = ""
-        if (!off) {
-            for (grp in player.currentTracks.groups) {
-                if (grp.type != C.TRACK_TYPE_TEXT || !grp.isSelected || grp.length == 0) continue
-                slang = shortLang(grp.getTrackFormat(0).language); break
-            }
-        }
-        btHudSubs.text = L.t("≡") + if (off) "" else if (slang.isNotEmpty()) " $slang" else " ✔"
     }
 
     /** Обновляет бейджи потока (разрешение, кодеки, битрейт, fps) по текущим трекам ExoPlayer. */
@@ -2595,16 +2580,15 @@ class MainActivity : Activity() {
             KeyAction.NONE -> {}
             KeyAction.FAV -> cur?.let { toggleFav(it); hud() }
             KeyAction.SOUND -> {
-                // ТЕСТОВАЯ СБОРКА: когда инфобар на экране, кнопка SOUND переводит фокус
-                // на buttons выбора дорожек; оттуда ◄/► и OK работают стандартно.
-                // Повторное нажатие — на ≡, ещё раз — старое меню «Плеер» (формат, поиск).
+                // Когда инфобар на экране, SOUND переводит фокус на активный значок ♫;
+                // повторное нажатие —► значок EPG, третье — старое меню «Плеер».
                 if (::btHudAudio.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig) {
                     when {
-                        !btHudAudio.hasFocus() && !btHudSubs.hasFocus() -> {
+                        !btHudAudio.hasFocus() && !badgeEpg.hasFocus() -> {
                             ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
                             btHudAudio.requestFocus()
                         }
-                        btHudAudio.hasFocus() -> btHudSubs.requestFocus()
+                        btHudAudio.hasFocus() -> badgeEpg.requestFocus()
                         else -> openPlayerOptions()
                     }
                 } else openPlayerOptions()
@@ -5789,6 +5773,19 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** Обновление телепрограммы по нажатию значка EPG в инфобаре (в фоне, с сообщением о результате). */
+    private fun refreshEpgNow() {
+        if (epgBusy.get()) { toast(L.t("Программа уже обновляется")); return }
+        val cs = chans
+        if (cs.isEmpty()) { toast(L.t("Нет каналов — нечего обновлять")); return }
+        epgStatus = L.t("загрузка…")
+        epgBusy.set(true)
+        val g = loadGen.incrementAndGet(); val tz = tzMin(); val pe = plEpgUrl
+        Thread {
+            try { loadEpgNow(cs, pe, true, tz, g, silent = false) } finally { epgBusy.set(false) }
+        }.start()
+    }
+
     /* ---------- пульт ---------- */
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val k = e.keyCode
@@ -5943,31 +5940,41 @@ class MainActivity : Activity() {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) typeDigit(dg)
             return true
         }
-        // ТЕСТОВАЯ СБОРКА: фокус на buttons выбора дорожек в инфобаре.
-        // ◄/► переключают ♫ ↔ ≡, OK активирует выбранную кнопку через её OnClickListener,
-        // «Назад» возвращает фокус на экран (дальше — обычная обработка кнопок).
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || btHudSubs.hasFocus())) {
+        // Активные значки в инфобаре: ♫ — звук/субтитры, EPG — обновить программу.
+        // При показанном OSD кнопка ► переводит фокус на ♫; ◄/► двигают фокус между ♫ и EPG,
+        // OK активирует значок через его OnClickListener, «Назад» снимает фокус.
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) {
             when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (e.action == KeyEvent.ACTION_DOWN) btHudAudio.requestFocus()
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (e.action == KeyEvent.ACTION_DOWN) btHudSubs.requestFocus()
+                    if (e.action == KeyEvent.ACTION_DOWN) badgeEpg.requestFocus()
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    // OK не должен запускать long-press/перемотку — просто жмём кнопку.
                     if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
                         (currentFocus as? android.widget.TextView)?.performClick()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_BACK -> {
-                    if (e.action == KeyEvent.ACTION_UP) currentFocus?.clearFocus()
+                    if (e.action == KeyEvent.ACTION_UP) {
+                        currentFocus?.clearFocus()
+                        hud()   // фокус снят — плашка остаётся и гаснет как обычно
+                    }
                     return true
                 }
             }
+        }
+        // ► при показанном OSD и фокусе вне значков — переводим фокус на ♫ (только в прямом эфире).
+        if (::btHudAudio.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() &&
+            k == KeyEvent.KEYCODE_DPAD_RIGHT && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 &&
+            currentFocus !is android.widget.TextView) {
+            ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
+            btHudAudio.requestFocus()
+            return true
         }
         // открыта панель описания: ◄ ► листают архив, ▲▼ прокручивают описание, OK включает передачу, «Назад» закрывает
         if (osdBig) {
