@@ -778,18 +778,16 @@ class MainActivity : Activity() {
         badgeBitrate = badge(0xFFFFA94D.toInt())    // битрейт — оранжевый
         badgeFps = badge(0xFFFF7AA2.toInt())        // fps — розовый
         badgeEpg = badge(0xFF8BC34A.toInt())
-        // Активные значки в том же стиле, что и остальные: звук (♫) и телепрограмма (EPG).
-        // При показанном OSD пульт переводит фокус на ♫ кнопкой ►; OK открывает выбор дорожек.
-        // EPG нажатием обновляет программу передач.
-        fun activeBadge(glyph: String, desc: String): TextView {
+        // Прямоугольные активные кнопки в стиле значка EPG: ♫ — звук/субтитры, EPG — обновить программу.
+        fun activeBadge(text0: String, desc: String): TextView {
             return TextView(this).apply {
-                text = glyph
+                text = text0
                 textSize = 12f
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(dp(8), dp(3), dp(8), dp(3))
-                val fill = (0x3A shl 24) or 0xFFFFFF
-                val hot = (0x66 shl 24) or 0xFFFFFF
+                val fill = (0x2A shl 24) or 0xFFFFFF
+                val hot = (0x45 shl 24) or 0xFFFFFF
                 background = Glass.bg(fill, hot, 7f)
                 isFocusable = true
                 isClickable = true
@@ -2244,6 +2242,8 @@ class MainActivity : Activity() {
     private fun hud() {
         if (cur == null) return
         if (osdBig) collapseOsd()   // сменили канал при открытой панели описания — закрываем её
+        // При открытии OSD фокуса на активных значках нет — он появится только по ►.
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) currentFocus?.clearFocus()
         fillHud()
         frostFrame()
         hudBox.visibility = View.VISIBLE
@@ -6252,10 +6252,10 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // ► при показанном OSD и фокусе вне значков — переводим фокус на ♫ (только в прямом эфире).
+        // При открытом OSD фокуса на ♫ нет; он появляется только по нажатию ► на пульте.
+        // Если фокус уже на самих значках — он обработан блоком выше, сюда не попадаем.
         if (::btHudAudio.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() &&
-            k == KeyEvent.KEYCODE_DPAD_RIGHT && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 &&
-            currentFocus !is android.widget.TextView) {
+            k == KeyEvent.KEYCODE_DPAD_RIGHT && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
             ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
             btHudAudio.requestFocus()
             return true
