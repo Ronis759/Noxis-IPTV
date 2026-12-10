@@ -404,7 +404,7 @@ class MainActivity : Activity() {
     }
     private val hideHud = Runnable {
         // кнопки дорожек скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) currentFocus?.clearFocus()
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
         hudBox.visibility = View.GONE; updateClock()
     }
     /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
@@ -727,14 +727,15 @@ class MainActivity : Activity() {
                 val fill = (0x2A shl 24) or 0xFFFFFF
                 val hot = (0x45 shl 24) or 0xFFFFFF
                 background = Glass.bg(fill, hot, 7f)
-                isFocusable = true
+                // По умолчанию не фокусируем: фокус ставится только по кнопке ► (см. focusHudAudio)
+                isFocusable = false
                 isClickable = true
                 contentDescription = desc
             }
         }
         btHudAudio = activeBadge(L.t("♫"), L.t("Звуковая дорожка и субтитры"))
         badgeEpg.apply {
-            isFocusable = true
+            isFocusable = false   // тоже только по фокусу с ♫ кнопкой ►
             isClickable = true
             contentDescription = L.t("Обновить телепрограмму")
             setOnClickListener { refreshEpgNow() }
@@ -2097,6 +2098,30 @@ class MainActivity : Activity() {
         updateHudTrackButtons()
     }
 
+    /** Фокус на ♫ ставим только по кнопке ►: временно включаем фокусируемость. */
+    private fun focusHudAudio() {
+        if (!::btHudAudio.isInitialized) return
+        btHudAudio.isFocusable = true
+        btHudAudio.requestFocus()
+    }
+
+    /** Фокус на EPG — только при переходе с ♫ кнопкой ►. */
+    private fun focusHudEpg() {
+        if (!::badgeEpg.isInitialized) return
+        badgeEpg.isFocusable = true
+        badgeEpg.requestFocus()
+    }
+
+    /** Снимаем фокус с активных значков и снова делаем их нефокусируемыми. */
+    private fun unfocusHudBadges() {
+        if (!::btHudAudio.isInitialized) return
+        if (btHudAudio.hasFocus() || badgeEpg.hasFocus()) {
+            currentFocus?.clearFocus()
+            btHudAudio.isFocusable = false
+            badgeEpg.isFocusable = false
+        }
+    }
+
     /** Подпись активного значка ♫: выбранный язык звука. */
     private fun updateHudTrackButtons() {
         fun shortLang(lang: String?): String {
@@ -2181,7 +2206,7 @@ class MainActivity : Activity() {
         if (cur == null) return
         if (osdBig) collapseOsd()   // сменили канал при открытой панели описания — закрываем её
         // При открытии OSD фокуса на активных значках нет — он появится только по ►.
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) currentFocus?.clearFocus()
+        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
         fillHud()
         frostFrame()
         hudBox.visibility = View.VISIBLE
@@ -2586,9 +2611,9 @@ class MainActivity : Activity() {
                     when {
                         !btHudAudio.hasFocus() && !badgeEpg.hasFocus() -> {
                             ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
-                            btHudAudio.requestFocus()
+                            focusHudAudio()
                         }
-                        btHudAudio.hasFocus() -> badgeEpg.requestFocus()
+                        btHudAudio.hasFocus() -> focusHudEpg()
                         else -> openPlayerOptions()
                     }
                 } else openPlayerOptions()
@@ -5946,11 +5971,11 @@ class MainActivity : Activity() {
         if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) {
             when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (e.action == KeyEvent.ACTION_DOWN) btHudAudio.requestFocus()
+                    if (e.action == KeyEvent.ACTION_DOWN) focusHudAudio()
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (e.action == KeyEvent.ACTION_DOWN) badgeEpg.requestFocus()
+                    if (e.action == KeyEvent.ACTION_DOWN) focusHudEpg()
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -5961,7 +5986,7 @@ class MainActivity : Activity() {
                 }
                 KeyEvent.KEYCODE_BACK -> {
                     if (e.action == KeyEvent.ACTION_UP) {
-                        currentFocus?.clearFocus()
+                        unfocusHudBadges()
                         hud()   // фокус снят — плашка остаётся и гаснет как обычно
                     }
                     return true
@@ -5973,7 +5998,7 @@ class MainActivity : Activity() {
         if (::btHudAudio.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() &&
             k == KeyEvent.KEYCODE_DPAD_RIGHT && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
             ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
-            btHudAudio.requestFocus()
+            focusHudAudio()
             return true
         }
         // открыта панель описания: ◄ ► листают архив, ▲▼ прокручивают описание, OK включает передачу, «Назад» закрывает
