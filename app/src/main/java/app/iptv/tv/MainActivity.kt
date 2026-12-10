@@ -2644,7 +2644,11 @@ class MainActivity : Activity() {
         // Раньше поле EPG оставалось пустым после запуска (или подставлялось из плейлиста),
         // а закрытие настроек записывало его обратно — адрес программы терялся.
         rebuildEpgFields()
-        etEpg.setText(prefs.getString("epg", "") ?: "")
+        // Адрес телепрограммы берём из добавленных плейлистов (или общую ссылку,
+        // если ни у одного плейлиста своего адреса нет). Сохранённое значение из prefs
+        // остаётся запасным — на случай, если плейлистов ещё нет.
+        val savedEpg = (prefs.getString("epg", "") ?: "").trim()
+        etEpg.setText(if (allPlaylists().isNotEmpty()) epgFromPlaylists() else savedEpg.ifEmpty { epgFromPlaylists() })
         etTz.setText(Tz.format(tzMin()))
         tvSrv.text = srvLabel()
         tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
@@ -4879,7 +4883,7 @@ class MainActivity : Activity() {
 
         // Общий адрес-запасной в тех же полях etEpg/etTz, что использовались раньше,
         // чтобы старые вызовы (applySource/persistSetup) продолжили работать без изменений.
-        epgBox.addView(label(L.t("Ссылка XMLTV (общая, если у плейлиста не указана)")))
+        epgBox.addView(label(L.t("Ссылка XMLTV (из плейлистов или общая, если у плейлиста не указана)")))
         epgBox.addView(etEpg)
         epgBox.addView(label(L.t("Часовой пояс, часов от UTC")))
         epgBox.addView(etTz)
@@ -4897,6 +4901,17 @@ class MainActivity : Activity() {
             if (i > 0) v.nextFocusUpId = chain[i - 1].id
             if (i < chain.size - 1) v.nextFocusDownId = chain[i + 1].id
         }
+    }
+
+    /**
+     * Адреса телепрограммы из добавленных плейлистов (через запятую).
+     * Если ни у одного плейлиста адреса нет — общая ссылка https://epgx.net/epg.xml.gz.
+     */
+    private fun epgFromPlaylists(): String {
+        val urls = allPlaylists().map { it.epg.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return if (urls.isNotEmpty()) urls.joinToString(",") else "https://epgx.net/epg.xml.gz"
     }
 
     /** Подпись кнопки подменю EPG плейлистов с текущим количеством плейлистов. */
