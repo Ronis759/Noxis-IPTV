@@ -60,6 +60,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import android.os.SystemClock
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -392,6 +393,7 @@ class MainActivity : Activity() {
     private var epgAllRow = 0
     private var epgAllProg: Prog? = null
     private var epgAllKind = AllEpgView.Kind.LIVE
+    private var lastEpgAllNav = 0L   // троттлинг автоповтора ◄/► (мс)
     private val epgAllOpen: Boolean get() = epgAll?.visibility == View.VISIBLE
     private lateinit var btStart: Button
     private lateinit var btOpenMode: Button   // что показывать при открытии списка: каналы или группы
@@ -446,6 +448,21 @@ class MainActivity : Activity() {
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
     private fun now() = System.currentTimeMillis() / 1000
     private fun hm(t: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t * 1000))
+    /** «Сегодня / вчера / завтра / dd.MM» по местному календарю — для подписей в сетке EPG. */
+    private fun dateLabel(t: Long): String {
+        val cal = Calendar.getInstance(); cal.timeInMillis = now() * 1000
+        val today = cal.get(Calendar.YEAR) * 10000 + (cal.get(Calendar.MONTH) + 1) * 100 + cal.get(Calendar.DAY_OF_MONTH)
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = cal.get(Calendar.YEAR) * 10000 + (cal.get(Calendar.MONTH) + 1) * 100 + cal.get(Calendar.DAY_OF_MONTH)
+        cal.add(Calendar.DAY_OF_YEAR, 2)
+        val tomorrow = cal.get(Calendar.YEAR) * 10000 + (cal.get(Calendar.MONTH) + 1) * 100 + cal.get(Calendar.DAY_OF_MONTH)
+        return when (dayOf(t)) {
+            today -> L.t("сегодня")
+            yesterday -> L.t("вчера")
+            tomorrow -> L.t("завтра")
+            else -> SimpleDateFormat("dd.MM", Locale.getDefault()).format(Date(t * 1000))
+        }
+    }
     private fun ad(l: ListView) = l.adapter as RowAdapter
     private fun nowProg(c: Channel): Prog? {
         // eid пишется в фоне (Repository.loadEpg); берём локальную копию, чтобы не прочитать
@@ -3239,6 +3256,13 @@ class MainActivity : Activity() {
         return Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
     }
 
+    /**
+     * Самая ранняя передача канала — нижняя граница окна сетки.
+     * Список уже отсортирован по началу в [Iptv.parseEpg], поэтому берём первый элемент.
+     * Раньше здесь было «сейчас − 4 часа», из-за чего архив листался только на 3 передачи.
+     */
+    private fun epgAllFloor(list: List<Prog>): Long = list.firstOrNull()?.s ?: 0L
+
     /** Перерисовывает сетку по текущим [epgAllRows]/[epgAllStart]. */
     private fun renderEpgAll() {
         val v = epgAll ?: return
@@ -3251,7 +3275,8 @@ class MainActivity : Activity() {
         }
         v.setData(rows, epgAllStart, epgAllSpan, epgAllRow, epgAllProg, epgAllKind,
             archiveMark = { p -> epgArchiveAvailable(epgAllRows[epgAllRow], p) },
-            reminderMark = { c, p -> hasReminder(c, p) })
+            reminderMark = { c, p -> hasReminder(c, p) },
+            dateLabel = { t -> dateLabel(t) })
     }
 
     /** Выбрана передача или нет — обновляем тип и держим её в окне. */
@@ -3270,11 +3295,11 @@ class MainActivity : Activity() {
             p.e <= n -> if (epgArchiveAvailable(c, p)) AllEpgView.Kind.ARCHIVE else AllEpgView.Kind.OLD
             else -> AllEpgView.Kind.FUTURE
         }
-        val min = ((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
+        val floor = epgAllFloor(l)
         // Текущая передача — «сейчас» строго по центру; архив/будущее — просто держим в окне.
         epgAllStart = if (epgAllKind == AllEpgView.Kind.LIVE)
-            EpgAllLogic.centerOnTime(n, epgAllSpan, maxOf(0L, min))
-        else EpgAllLogic.reveal(p, epgAllStart, epgAllSpan, maxOf(0L, min))
+            EpgAllLogic.centerOnTime(n, epgAllSpan, floor)
+        else EpgAllLogic.reveal(p, epgAllStart, epgAllSpan, floor)
     }
 
     /** Ставит фокус на текущую передачу канала [c]. */
@@ -3383,6 +3408,17 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /**
+     * ◄/► с удержанием: первое нажатие срабатывает сразу, а повторы — не чаще раза в 120 мс,
+     * чтобы стрелка не проскакивала десятки передач за секунду.
+     */
+    private fun moveEpgAllHeld(dr: Int, repeat: Int) {
+        val t = SystemClock.uptimeMillis()
+        if (repeat > 0 && t - lastEpgAllNav < 120L) return
+        lastEpgAllNav = t
+        moveEpgAll(dr, 0)
+    }
+
     /** Перемещение фокуса в сетке: ↑/↓ — каналы, ←/→ — передачи этого канала. */
     private fun moveEpgAll(dr: Int, rowDelta: Int) {
         if (rowDelta != 0) {
@@ -3393,8 +3429,7 @@ class MainActivity : Activity() {
             val l = epg[c.eid] ?: emptyList()
             epgAllProg = EpgAllLogic.neighbor(l, epgAllProg, dr, now())
             epgAllProg?.let {
-                val min = ((now() / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
-                epgAllStart = EpgAllLogic.reveal(it, epgAllStart, epgAllSpan, maxOf(0L, min))
+                epgAllStart = EpgAllLogic.reveal(it, epgAllStart, epgAllSpan, epgAllFloor(l))
             }
         }
         renderEpgAll()
@@ -6214,8 +6249,8 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAll(0, 1); return true }
                 KeyEvent.KEYCODE_PAGE_UP -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) epgAll?.scrollDesc(-1); return true }
                 KeyEvent.KEYCODE_PAGE_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) epgAll?.scrollDesc(1); return true }
-                KeyEvent.KEYCODE_DPAD_LEFT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(-1, 0); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(1, 0); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAllHeld(-1, e.repeatCount); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAllHeld(1, e.repeatCount); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     // На отпускании: архив/диалог не перехватятся «хвостом» нажатия
                     // (иначе короткое OK в архиве сразу ставило бы его на паузу).

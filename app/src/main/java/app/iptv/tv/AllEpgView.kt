@@ -80,6 +80,8 @@ class AllEpgView @JvmOverloads constructor(
     private var selectedKind = Kind.LIVE
     private var archiveMark: (Prog) -> Boolean = { false }
     private var reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false }
+    /** Подпись дня по местному календарю: «сегодня / вчера / завтра / dd.MM» (из MainActivity). */
+    private var dateLabel: (Long) -> String = { "" }
     private var scrollY = 0
     private var descScroll = 0   // прокрутка описания в верхней панели (в строках)
     private var descTotal = 0    // всего строк описания (последняя вёрстка)
@@ -130,7 +132,8 @@ class AllEpgView @JvmOverloads constructor(
         list: List<ChannelRow>, start: Long, span: Long, selectedRow: Int,
         selectedProg: Prog?, kind: Kind = Kind.LIVE,
         archiveMark: (Prog) -> Boolean = { false },
-        reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false }
+        reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false },
+        dateLabel: (Long) -> String = { "" }
     ) {
         this.rows = list
         this.start = start
@@ -143,6 +146,7 @@ class AllEpgView @JvmOverloads constructor(
         this.selectedKind = kind
         this.archiveMark = archiveMark
         this.reminderMark = reminderMark
+        this.dateLabel = dateLabel
         keepSelectionVisible()
         invalidate()
     }
@@ -213,7 +217,13 @@ class AllEpgView @JvmOverloads constructor(
         while (t <= start + span) {
             val x = timeX(t)
             c.drawLine(x, contentTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
-            c.drawText(localHm(t), x + 6f, contentTop - 14f, textPaint)
+            // На границе суток подписываем дату — при уходе в архив видно, где начинается новый день.
+            val hm = localHm(t)
+            val label = if (hm == "00:00") {
+                val day = dateLabel(t)
+                if (day.isNotEmpty() && day != L.t("сегодня")) day else hm
+            } else hm
+            c.drawText(label, x + 6f, contentTop - 14f, textPaint)
             t += step
         }
         // Разделитель под шкалой.
@@ -387,7 +397,11 @@ class AllEpgView @JvmOverloads constructor(
             textPaint.isFakeBoldText = false
 
             val dur = EpgAllLogic.minutes(p)
-            val info = "${localHm(p.s)}–${localHm(p.e)}   ·   ${dur} ${L.t("мин")}"
+            val n0 = System.currentTimeMillis() / 1000
+            // Для архива прошлых дней показываем день перед временем, иначе «20:00–21:30» непонятно.
+            val day = dateLabel(p.s)
+            val dayPrefix = if (day != dateLabel(n0) && day.isNotEmpty()) "$day " else ""
+            val info = "$dayPrefix${localHm(p.s)}–${localHm(p.e)}   ·   ${dur} ${L.t("мин")}"
             textPaint.textSize = 18f * scale
             textPaint.color = accent
             c.drawText(info, pad, 112f * scale, textPaint)
