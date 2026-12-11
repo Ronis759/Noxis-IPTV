@@ -1212,7 +1212,13 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(panelColor())
             visibility = View.GONE
-            addView(rail, LinearLayout.LayoutParams(dp(60), -1))
+            // Полоса прокручивается: при большом числе групп все кнопки остаются доступны.
+            addView(android.widget.ScrollView(this@MainActivity).apply {
+                isFocusable = false
+                addView(rail, android.widget.FrameLayout.LayoutParams(dp(60), -2))
+                setHorizontalScrollBarEnabled(false)
+                setVerticalScrollBarEnabled(false)
+            }, LinearLayout.LayoutParams(dp(60), -1))
             addView(content, LinearLayout.LayoutParams(0, -1, 1f))
         }
         root.addView(chPanel, FrameLayout.LayoutParams((w * (1f - panelFrac())).toInt(), -1, Gravity.START))
