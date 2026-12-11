@@ -241,7 +241,11 @@ class AllEpgView @JvmOverloads constructor(
         c.restore()
     }
 
-    /** Верхняя панель: канал, передача, время, прогресс и полное описание. */
+    /**
+     * Верхняя панель в две колонки:
+     * слева — канал, передача в фокусе, время и прогресс;
+     * справа — подробное описание на всю оставшуюся ширину.
+     */
     private fun drawInfo(c: Canvas, h: Int) {
         val row = rows.getOrNull(selectedRow)
         val p = selectedProg
@@ -249,65 +253,86 @@ class AllEpgView @JvmOverloads constructor(
         val accent = Theme.accent
         c.drawRect(0f, 0f, width.toFloat(), h.toFloat(), paint.apply { color = adjustAlpha(Theme.deep, 0.96f) })
         c.drawLine(0f, h.toFloat(), width.toFloat(), h.toFloat(), linePaint.apply { color = adjustAlpha(accent, 0.5f); strokeWidth = 2f })
-        textPaint.color = accent
-        textPaint.textSize = 24f * UiScale.f
-        textPaint.isFakeBoldText = true
-        val chanTitle = if (row == null) "" else (if (row.favorite) "★ " else "") + row.channel.name
-        c.drawText(chanTitle, pad, 36f * UiScale.f, textPaint)
+
+        val leftW = (width * 0.38f).toInt()
+        val rightX = leftW + pad.toInt()
+        val rightW = (width - rightX - pad.toInt()).coerceAtLeast(0)
+
+        // Разделитель между колонками.
+        if (rightW > 0) {
+            c.drawLine(leftW.toFloat(), 18f * UiScale.f, leftW.toFloat(), h - 18f * UiScale.f,
+                linePaint.apply { color = adjustAlpha(Theme.gray, 0.25f); strokeWidth = 1f })
+        }
+
         val kindText = when (selectedKind) {
             Kind.LIVE -> L.t("Сейчас в эфире")
             Kind.ARCHIVE -> L.t("Архив")
             Kind.FUTURE -> L.t("Скоро")
             Kind.OLD -> ""
         }
-        textPaint.textSize = 16f * UiScale.f
-        textPaint.color = Theme.gray
-        if (kindText.isNotEmpty()) {
-            val kw = textPaint.measureText(kindText)
-            c.drawText(kindText, width - pad - kw, 36f * UiScale.f, textPaint)
-        }
+
+        // Левая колонка.
+        textPaint.color = accent
+        textPaint.textSize = 24f * UiScale.f
+        textPaint.isFakeBoldText = true
+        val chanTitle = if (row == null) "" else (if (row.favorite) "★ " else "") + row.channel.name
+        c.drawText(TextUtils.ellipsize(chanTitle, textPaint, (leftW - 2 * pad).toFloat(), TextUtils.TruncateAt.END).toString(),
+            pad, 36f * UiScale.f, textPaint)
         textPaint.isFakeBoldText = false
 
         if (p == null) {
             textPaint.textSize = 20f * UiScale.f
             textPaint.color = Theme.gray
-            c.drawText(L.t("Выберите передачу"), pad, 76f * UiScale.f, textPaint)
-            return
-        }
-        textPaint.textSize = 28f * UiScale.f
-        textPaint.color = Color.WHITE
-        textPaint.isFakeBoldText = true
-        c.drawText(TextUtils.ellipsize(p.title, textPaint, width - 2 * pad, TextUtils.TruncateAt.END).toString(),
-            pad, 76f * UiScale.f, textPaint)
-        textPaint.isFakeBoldText = false
-
-        val n = System.currentTimeMillis() / 1000
-        val dur = EpgAllLogic.minutes(p)
-        val info = "${EpgAllLogic.hhmm(p.s)}–${EpgAllLogic.hhmm(p.e)}   ·   ${dur} ${L.t("мин")}"
-        textPaint.textSize = 18f * UiScale.f
-        textPaint.color = accent
-        c.drawText(info, pad, 106f * UiScale.f, textPaint)
-
-        // Полоса прогресса — только для 현재щей передачи.
-        if (p.s <= n && n < p.e) {
-            val barTop = 118f * UiScale.f
-            val barW = width - 2 * pad
-            paint.color = adjustAlpha(Theme.gray, 0.35f)
-            c.drawRoundRect(RectF(pad, barTop, pad + barW, barTop + 6f * UiScale.f), 3f, 3f, paint)
-            val frac = ((n - p.s).toFloat() / (p.e - p.s).toFloat()).coerceIn(0f, 1f)
-            paint.color = accent
-            c.drawRoundRect(RectF(pad, barTop, pad + barW * frac, barTop + 6f * UiScale.f), 3f, 3f, paint)
-        }
-
-        if (p.description.isNotEmpty()) {
-            textPaint.textSize = 18f * UiScale.f
+            c.drawText(L.t("Выберите передачу"), pad, 80f * UiScale.f, textPaint)
+        } else {
+            textPaint.textSize = 28f * UiScale.f
             textPaint.color = Color.WHITE
-            val maxH = (h - 138f * UiScale.f).toInt().coerceAtLeast(0)
-            val lines = wrap(textPaint, p.description, (width - 2 * pad).toInt(), maxH)
-            var y = 140f * UiScale.f
-            for (line in lines) {
-                c.drawText(line, pad, y, textPaint)
-                y += 25f * UiScale.f
+            textPaint.isFakeBoldText = true
+            c.drawText(TextUtils.ellipsize(p.title, textPaint, (leftW - 2 * pad).toFloat(), TextUtils.TruncateAt.END).toString(),
+                pad, 80f * UiScale.f, textPaint)
+            textPaint.isFakeBoldText = false
+
+            val dur = EpgAllLogic.minutes(p)
+            val info = "${EpgAllLogic.hhmm(p.s)}–${EpgAllLogic.hhmm(p.e)}   ·   ${dur} ${L.t("мин")}"
+            textPaint.textSize = 18f * UiScale.f
+            textPaint.color = accent
+            c.drawText(info, pad, 112f * UiScale.f, textPaint)
+
+            var kindY = 140f * UiScale.f
+            if (kindText.isNotEmpty()) {
+                textPaint.textSize = 16f * UiScale.f
+                textPaint.color = Theme.gray
+                c.drawText(kindText, pad, kindY, textPaint)
+                kindY += 26f * UiScale.f
+            }
+
+            val n = System.currentTimeMillis() / 1000
+            if (p.s <= n && n < p.e) {
+                val barTop = kindY + 6f * UiScale.f
+                val barW = leftW - 2 * pad
+                paint.color = adjustAlpha(Theme.gray, 0.35f)
+                c.drawRoundRect(RectF(pad, barTop, pad + barW, barTop + 6f * UiScale.f), 3f, 3f, paint)
+                val frac = ((n - p.s).toFloat() / (p.e - p.s).toFloat()).coerceIn(0f, 1f)
+                paint.color = accent
+                c.drawRoundRect(RectF(pad, barTop, pad + barW * frac, barTop + 6f * UiScale.f), 3f, 3f, paint)
+            }
+        }
+
+        // Правая колонка: подробное описание во всю ширину.
+        if (rightW > 0) {
+            textPaint.textSize = 19f * UiScale.f
+            textPaint.color = Color.WHITE
+            if (p != null && p.description.isNotEmpty()) {
+                val maxH = (h - 36f * UiScale.f).toInt().coerceAtLeast(0)
+                val lines = wrap(textPaint, p.description, rightW, maxH)
+                var y = 36f * UiScale.f
+                for (line in lines) {
+                    c.drawText(line, rightX.toFloat(), y, textPaint)
+                    y += 25f * UiScale.f
+                }
+            } else {
+                textPaint.color = Theme.gray
+                c.drawText(L.t("Нет описания"), rightX.toFloat(), 40f * UiScale.f, textPaint)
             }
         }
     }
