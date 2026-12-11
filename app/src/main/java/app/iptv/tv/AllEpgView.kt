@@ -248,19 +248,15 @@ class AllEpgView @JvmOverloads constructor(
             }
         }
 
-        // Вертикальная полоса «сейчас»: широкая полупрозрачная подложка контрастного к акценту
-        // цвета + тонкая яркая линия по центру, чтобы полоса была заметна на любом фоне.
+        // Вертикальная полоса «сейчас»: широкая белая полоса с прозрачностью 50%.
         val now = System.currentTimeMillis() / 1000
         if (now in start..start + span) {
             val x = timeX(now)
             val topY = maxOf(infoH, gridTop).toFloat()
-            val halfW = 6f * UiScale.f
+            val halfW = 10f * UiScale.f
             val nowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            nowPaint.color = adjustAlpha(complement(accent), 0x8F / 255f)
+            nowPaint.color = (0x80 shl 24) or 0xFFFFFF   // белый, 50% прозрачности
             c.drawRect(x - halfW, topY, x + halfW, height.toFloat(), nowPaint)
-            linePaint.color = complement(accent)
-            linePaint.strokeWidth = 3f
-            c.drawLine(x, topY, x, height.toFloat(), linePaint)
         }
         c.restore()
     }
@@ -420,20 +416,6 @@ class AllEpgView @JvmOverloads constructor(
     private fun adjustAlpha(color: Int, f: Float): Int {
         val a = (Color.alpha(color) * f).toInt().coerceIn(0, 255)
         return (a shl 24) or (color and 0x00FFFFFF)
-    }
-
-    /**
-     * Дополнительный к акценту цвет (сдвиг оттенка на 180°) — полоса «сейчас» не сливается
-     * с акцентной подсветкой выбранной передачи. Яркость и насыщенность сохраняем,
-     * но не даём цвету стать слишком тёмным на тёмном фоне.
-     */
-    private fun complement(color: Int): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        hsv[0] = (hsv[0] + 180f) % 360f
-        hsv[1] = hsv[1].coerceAtLeast(0.55f)
-        hsv[2] = hsv[2].coerceAtLeast(0.85f)
-        return Color.HSVToColor(hsv)
     }
 
     /** Передача под точкой касания (по времени), либо null если клик по пустому месту. */
