@@ -43,6 +43,13 @@ object EpgAllLogic {
     fun centerOn(p: Prog, span: Long, minStart: Long): Long =
         maxOf(minStart, (p.s + p.e - span) / 2)
 
+    /** Сколько строк описания можно показать: не больше, чем есть, и не меньше нуля. */
+    fun descMaxScroll(total: Int, visible: Int): Int = maxOf(0, total - maxOf(1, visible))
+
+    /** Ограничивает позицию прокрутки описания [0 .. descMaxScroll]. */
+    fun clampScroll(value: Int, total: Int, visible: Int): Int =
+        value.coerceIn(0, descMaxScroll(total, visible))
+
     /** Подпись времени «чч:мм» по секундам (для юнит-тестов без Android-форматирования). */
     fun hhmm(sec: Long): String {
         val s = ((sec % 86400) + 86400) % 86400

@@ -90,6 +90,16 @@ class EpgAllLogicTest {
     }
 
     @Test
+    fun descScroll_clampsToRange() {
+        // Влезает 5 строк из 12: максимум 7, листаем страницами по 5.
+        assertEquals(7, EpgAllLogic.descMaxScroll(12, 5))
+        assertEquals(0, EpgAllLogic.descMaxScroll(3, 5))
+        assertEquals(5, EpgAllLogic.clampScroll(5, 12, 5))
+        assertEquals(7, EpgAllLogic.clampScroll(9, 12, 5))
+        assertEquals(0, EpgAllLogic.clampScroll(-2, 12, 5))
+    }
+
+    @Test
     fun minutes_roundsUp() {
         assertEquals(30, EpgAllLogic.minutes(Prog(0, 1800, "a")))
         assertEquals(46, EpgAllLogic.minutes(Prog(0, 2701, "a")))

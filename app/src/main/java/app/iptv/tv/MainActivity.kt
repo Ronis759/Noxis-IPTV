@@ -6212,6 +6212,8 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) closeEpgAll(); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAll(0, -1); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAll(0, 1); return true }
+                KeyEvent.KEYCODE_PAGE_UP -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) epgAll?.scrollDesc(-1); return true }
+                KeyEvent.KEYCODE_PAGE_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) epgAll?.scrollDesc(1); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(-1, 0); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(1, 0); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {

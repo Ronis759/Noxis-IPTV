@@ -36,7 +36,8 @@ class AllEpgView @JvmOverloads constructor(
     private val headerH: Int get() = (48 * UiScale.f).toInt()
     private val infoH: Int get() = (206 * UiScale.f).toInt()
     private val rowH: Int get() = (74 * UiScale.f).toInt()
-    private val colW: Int get() = (270 * UiScale.f).toInt()
+    /** Колонка каналов занимает столько же, сколько панель «Все каналы» (MainActivity.panelFrac). */
+    private val colW: Int get() = (width * 0.5f).toInt()
 
     private var rows: List<ChannelRow> = emptyList()
     private var start: Long = 0
@@ -47,6 +48,9 @@ class AllEpgView @JvmOverloads constructor(
     private var archiveMark: (Prog) -> Boolean = { false }
     private var reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false }
     private var scrollY = 0
+    private var descScroll = 0   // прокрутка описания в верхней панели (в строках)
+    private var descTotal = 0    // всего строк описания (последняя вёрстка)
+    private var descVisible = 0  // сколько строк влезает в панель
     private val logoCache = HashMap<String, Drawable>()
     private val markIcon: Drawable? by lazy {
         runCatching { resources.getDrawable(R.drawable.ic_rail_archive, null) }.getOrNull()
@@ -99,6 +103,9 @@ class AllEpgView @JvmOverloads constructor(
         this.start = start
         this.span = span
         this.selectedRow = selectedRow.coerceIn(0, maxOf(0, list.size - 1))
+        if (this.selectedProg?.s != selectedProg?.s || this.selectedProg?.e != selectedProg?.e) {
+            descScroll = 0; descTotal = 0; descVisible = 0
+        }
         this.selectedProg = selectedProg
         this.selectedKind = kind
         this.archiveMark = archiveMark
@@ -367,54 +374,78 @@ class AllEpgView @JvmOverloads constructor(
         }
 
         // Правая колонка: полное название (жирным) + подробное описание во всю ширину.
-        if (rightW > 0) {
-            val lineH = 25f * UiScale.f
-            val top = 36f * UiScale.f
-            val availH = (h - top - 14f * UiScale.f).toInt().coerceAtLeast(0)
-            var y = top
-
-            if (p == null) {
-                textPaint.textSize = 19f * UiScale.f
-                textPaint.color = Theme.gray
-                c.drawText(L.t("Выберите передачу"), rightX.toFloat(), y, textPaint)
-            } else {
-                // Полное название — жирным, переносится по словам; приоритет по высоте.
-                textPaint.textSize = 22f * UiScale.f
-                textPaint.color = Color.WHITE
-                textPaint.isFakeBoldText = true
-                val titleLines = wrap(textPaint, p.title, rightW, availH)
-                for (line in titleLines) {
-                    c.drawText(line, rightX.toFloat(), y, textPaint)
-                    y += lineH
-                }
-                textPaint.isFakeBoldText = false
-
-                if (p.description.isNotEmpty()) {
-                    y += 8f * UiScale.f
-                    textPaint.textSize = 18f * UiScale.f
-                    textPaint.color = Color.WHITE
-                    val leftH = (h - y - 10f * UiScale.f).toInt().coerceAtLeast(0)
-                    if (leftH > 0) {
-                        val descLines = wrap(textPaint, p.description, rightW, leftH)
-                        for (line in descLines) {
-                            c.drawText(line, rightX.toFloat(), y, textPaint)
-                            y += lineH
-                        }
-                    }
-                } else {
-                    textPaint.textSize = 18f * UiScale.f
-                    textPaint.color = Theme.gray
-                    c.drawText(L.t("Нет описания"), rightX.toFloat(), y + 4f * UiScale.f, textPaint)
-                }
-            }
-        }
+        if (rightW > 0) drawInfoRight(c, p, rightX, rightW, h)
     }
 
-    /** Переносит текст по словам; обрезает, если строк больше места в панели. */
+    /** Прокрутить описание в верхней панели на [dir] страниц (вызывается с PageUp/PageDown). */
+    fun scrollDesc(dir: Int) {
+        if (descTotal <= descVisible) return
+        val page = descVisible.coerceAtLeast(1)
+        descScroll = EpgAllLogic.clampScroll(descScroll + dir * page, descTotal, descVisible)
+        invalidate()
+    }
+
+    /** Полное название (жирным) + описание крупнее; если не влезает — Description прокручивается. */
+    private fun drawInfoRight(c: Canvas, p: Prog?, rightX: Int, rightW: Int, h: Int) {
+        val top = 36f * UiScale.f
+        if (p == null) {
+            textPaint.textSize = 20f * UiScale.f
+            textPaint.color = Theme.gray
+            c.drawText(L.t("Выберите передачу"), rightX.toFloat(), top, textPaint)
+            return
+        }
+
+        val titleLineH = 28f * UiScale.f
+        val descLineH = 26f * UiScale.f
+
+        // Полное название — жирным, переносится по словам; приоритет по высоте.
+        textPaint.textSize = 24f * UiScale.f
+        textPaint.color = Color.WHITE
+        textPaint.isFakeBoldText = true
+        val titleLines = wrap(textPaint, p.title, rightW, (h - top - 14f * UiScale.f).toInt())
+        var y = top
+        for (line in titleLines) {
+            c.drawText(line, rightX.toFloat(), y, textPaint)
+            y += titleLineH
+        }
+        textPaint.isFakeBoldText = false
+
+        if (p.description.isEmpty()) {
+            textPaint.textSize = 20f * UiScale.f
+            textPaint.color = Theme.gray
+            c.drawText(L.t("Нет описания"), rightX.toFloat(), y + 4f * UiScale.f, textPaint)
+            return
+        }
+        y += 8f * UiScale.f
+
+        // Описание — крупнее, обрезается по высоте панели и прокручивается.
+        textPaint.textSize = 20f * UiScale.f
+        textPaint.color = Color.WHITE
+        val leftH = (h - y - 10f * UiScale.f).toInt().coerceAtLeast(0)
+        val visible = (leftH / descLineH).toInt().coerceAtLeast(1)
+        val lines = descLines(p.description, rightW)
+        descTotal = lines.size
+        descVisible = visible
+        descScroll = EpgAllLogic.clampScroll(descScroll, lines.size, visible)
+        val from = descScroll.coerceIn(0, maxOf(0, lines.size - visible))
+
+        c.save()
+        c.clipRect(rightX.toFloat(), y - 20f * UiScale.f, (rightX + rightW).toFloat(), h.toFloat())
+        for (i in from until minOf(lines.size, from + visible)) {
+            c.drawText(lines[i], rightX.toFloat(), y, textPaint)
+            y += descLineH
+        }
+        c.restore()
+    }
+
+    /** Строки описания с переносом по словам (без обрезки по высоте). */
+    private fun descLines(text: String, maxW: Int): List<String> = wrap(textPaint, text, maxW, Int.MAX_VALUE)
+
+    /** Переносит текст по словам; обрезает, если строк больше [maxLinesPx]. */
     private fun wrap(p: Paint, text: String, maxW: Int, maxLinesPx: Int): List<String> {
         val out = ArrayList<String>()
-        val lineH = 25f * UiScale.f
-        val maxLines = maxOf(1, (maxLinesPx / lineH).toInt())
+        val lineH = 28f * UiScale.f
+        val maxLines = if (maxLinesPx == Int.MAX_VALUE) Int.MAX_VALUE else maxOf(1, (maxLinesPx / lineH).toInt())
         for (paragraph in text.split('\n')) {
             var line = ""
             for (word in paragraph.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
