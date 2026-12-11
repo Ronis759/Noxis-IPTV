@@ -16,8 +16,8 @@ android {
         minSdk = 21
         targetSdk = 35
         // В GitHub Actions versionCode растёт с каждым запуском, локально = 111
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 190
-        versionName = "2.9.89-test24"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 191
+        versionName = "2.9.90-test25"
         // Автообновление имеет смысл только у сборки, подписанной постоянным ключом (иначе Android не установит новую версию поверх)
         buildConfigField("boolean", "UPDATES_ENABLED", hasReleaseKey.toString())
     }

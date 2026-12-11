@@ -521,9 +521,10 @@ class MainActivity : Activity() {
         Iptv.goodUa = prefs.getString("gua", "")?.ifEmpty { null }
         httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA })
-            // Было true: плеер допускал понижение https → http при редиректе потока.
-            // Iptv.connect() такой downgrade явно запрещает — здесь оставляем тот же уровень безопасности.
-            .setAllowCrossProtocolRedirects(false)
+            // Разрешаем редиректы http ↔ https внутри потока: некоторые HLS-плейлисты ссылаются
+            // на другой хост/порт (например cdn → nx:8880). Без этого плеер висит в буферизации.
+            // Загрузка самого плейлиста каналов (Iptv.connect) по-прежнему блокирует https → http.
+            .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // Плеер получает тот же User-Agent, с которым сервер ответил на запрос плейлиста
         Iptv.onUa = { ua ->
