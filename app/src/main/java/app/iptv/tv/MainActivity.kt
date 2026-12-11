@@ -2764,7 +2764,9 @@ class MainActivity : Activity() {
     /** Анимации tvOS подключаются при создании окна — пересоздаём активность (список остаётся в [Session]). */
     private fun toggleTvos() {
         persistSetup()
-        prefs.edit().putBoolean("tvos", !LiquidGlass.enabled).putBoolean("reopen", true).apply()
+        // commit(): recreate() читает настройки сразу — apply() мог не успеть записать новое значение.
+        prefs.edit().putBoolean("tvos", !LiquidGlass.enabled).putBoolean("reopen", true).commit()
+        LiquidGlass.enabled = !LiquidGlass.enabled
         Session.keep = true
         recreate()
     }
@@ -2788,7 +2790,9 @@ class MainActivity : Activity() {
             val on = (w == 0)
             if (on != LiquidGlass.enabled) {
                 persistSetup()
-                prefs.edit().putBoolean("tvos", on).putBoolean("reopen", true).apply()
+                // commit(): recreate() читает настройки сразу — apply() мог не успеть записать новое значение.
+                prefs.edit().putBoolean("tvos", on).putBoolean("reopen", true).commit()
+                LiquidGlass.enabled = on
                 Session.keep = true
                 recreate()
             }

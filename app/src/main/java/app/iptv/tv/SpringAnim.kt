@@ -45,7 +45,7 @@ object SpringAnim {
      * Если анимации tvOS выключены — панель просто появляется, как раньше.
      */
     fun appear(v: View, side: Int) {
-        if (!LiquidGlass.enabled) return
+        if (!LiquidGlass.enabled) { reset(v); return }
         val density = v.resources.displayMetrics.density
         v.animate().cancel()
         v.alpha = 0f
@@ -60,5 +60,15 @@ object SpringAnim {
             a.translationX(0f)
         }
         a.start()
+    }
+
+    /** Возвращает панель в обычное состояние после выключения анимаций (иначе остаются alpha/сдвиг). */
+    fun reset(v: View) {
+        v.animate().cancel()
+        v.alpha = 1f
+        v.translationX = 0f
+        v.translationY = 0f
+        v.scaleX = 1f
+        v.scaleY = 1f
     }
 }
