@@ -4318,6 +4318,27 @@ class MainActivity : Activity() {
     }
 
     /**
+     * Анонимный heartbeat об установке: раз в сутки пишем в /installs/<ID>.
+     * Никаких личных данных: ID, версия, модель/Андроид и даты. Ошибки молча игнорируются.
+     */
+    private fun pingInstallStats() {
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("istat_last", 0L)
+        if (now - last < InstallStats.INTERVAL_MS) return
+        val id = deviceId()
+        val first = prefs.getLong("istat_first", 0L).let { if (it > 0) it else now }
+        val model = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+            .filter { it.isNotBlank() }.joinToString(" ")
+        val androidVer = "Android " + android.os.Build.VERSION.RELEASE +
+            " (API " + android.os.Build.VERSION.SDK_INT + ")"
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }
+        prefs.edit().putLong("istat_last", now).putLong("istat_first", first).apply()
+        Thread {
+            try { InstallStats.send(id, version, model, androidVer, first, now) } catch (_: Exception) {}
+        }.apply { isDaemon = true; name = "istat-ping" }.start()
+    }
+
+    /**
      * Текущие плейлисты для облака: только ссылки, локальные файлы остаются на телевизоре.
      * Имя берём через [sourceName], чтобы на сайт попадало и своё имя плейлиста.
      */
@@ -6231,6 +6252,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(epgTick); ui.postDelayed(epgTick, 3000)
         // напоминания проверяем чаще: в момент начала передачи и на возврате в приложение
         ui.removeCallbacks(remTick); ui.postDelayed(remTick, 2500)
+        pingInstallStats()
         val c = cur
         if (c != null) {
             if (arch == null) startUrl(c.url) else player.playWhenReady = true
