@@ -238,7 +238,12 @@ class AllEpgView @JvmOverloads constructor(
                     if (clipRect.width() < 8f) continue
                     val n = System.currentTimeMillis() / 1000
                     val live = b.prog.s <= n && n < b.prog.e
-                    boxPaint.color = if (live) adjustAlpha(Theme.accent, 0.45f) else adjustAlpha(Theme.accent, 0.22f)
+                    val archived = b.prog.e <= n && !live && archiveMark(b.prog)
+                    boxPaint.color = when {
+                        live -> adjustAlpha(Theme.accent, 0.45f)
+                        archived -> adjustAlpha(complement(Theme.accent), 0.30f)  // архив — цвет, отличный от акцента темы
+                        else -> adjustAlpha(Theme.accent, 0.22f)
+                    }
                     c.drawRoundRect(clipRect, 10f, 10f, boxPaint)
                     val selected = selectedProg?.s == b.prog.s && selectedProg?.e == b.prog.e && i == selectedRow
                     if (selected) {
@@ -254,12 +259,6 @@ class AllEpgView @JvmOverloads constructor(
                     subPaint.textSize = 16f * scale   // как подпись в списке «Все каналы»
                     c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
                         clipRect.left + 8f, clipRect.top + 46f * scale, subPaint)
-                    // Архивная передача — белая полоса 50% на правом краю плашки (шириной 20 dp).
-                    if (b.prog.e <= n && !live && archiveMark(b.prog)) {
-                        val stripW = 20f * scale
-                        c.drawRect(clipRect.right - stripW, clipRect.top, clipRect.right, clipRect.bottom,
-                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (0x80 shl 24) or 0xFFFFFF })
-                    }
                     // Прошедшая передача, доступная в архиве, — значок.
                     if (clipRect.width() > 42f) {
                         val s = (22 * scale).toInt()
@@ -272,7 +271,7 @@ class AllEpgView @JvmOverloads constructor(
                                 textPaint.textSize = 20f * scale
                                 c.drawText("⏰", l.toFloat(), tp + s.toFloat(), textPaint)
                             }
-                            b.prog.e <= n && !live && archiveMark(b.prog) -> markIcon?.let {
+                            archived -> markIcon?.let {
                                 it.setBounds(l, tp, l + s, tp + s)
                                 it.draw(c)
                             }
@@ -475,6 +474,19 @@ class AllEpgView @JvmOverloads constructor(
     private fun adjustAlpha(color: Int, f: Float): Int {
         val a = (Color.alpha(color) * f).toInt().coerceIn(0, 255)
         return (a shl 24) or (color and 0x00FFFFFF)
+    }
+
+    /**
+     * Дополнительный к акценту цвет (сдвиг оттенка на 180°) — архивные плашки отличаются от темы.
+     * Насыщенность и яркость не даём стать слишком низкими, чтобы цвет читался на тёмном фоне.
+     */
+    private fun complement(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        hsv[0] = (hsv[0] + 180f) % 360f
+        hsv[1] = hsv[1].coerceAtLeast(0.55f)
+        hsv[2] = hsv[2].coerceAtLeast(0.85f)
+        return Color.HSVToColor(hsv)
     }
 
     /** Передача под точкой касания (по времени), либо null если клик по пустому месту. */
