@@ -225,6 +225,12 @@ class AllEpgView @JvmOverloads constructor(
                     subPaint.textSize = 15f * UiScale.f
                     c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
                         clipRect.left + 8f, clipRect.top + 42f * UiScale.f, subPaint)
+                    // Архивная передача — белая полоса 50% на правом краю плашки (шириной 20 dp).
+                    if (b.prog.e <= n && !live && archiveMark(b.prog)) {
+                        val stripW = 20f * UiScale.f
+                        c.drawRect(clipRect.right - stripW, clipRect.top, clipRect.right, clipRect.bottom,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (0x80 shl 24) or 0xFFFFFF })
+                    }
                     // Прошедшая передача, доступная в архиве, — значок.
                     if (clipRect.width() > 42f) {
                         val s = (22 * UiScale.f).toInt()
