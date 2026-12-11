@@ -217,12 +217,10 @@ class AllEpgView @JvmOverloads constructor(
         while (t <= start + span) {
             val x = timeX(t)
             c.drawLine(x, contentTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
-            // На границе суток подписываем дату — при уходе в архив видно, где начинается новый день.
+            // На границе суток подписываем день: сегодня → вчера → dd.MM (как листается архив влево).
             val hm = localHm(t)
-            val label = if (hm == "00:00") {
-                val day = dateLabel(t)
-                if (day.isNotEmpty() && day != L.t("сегодня")) day else hm
-            } else hm
+            val day = dateLabel(t)
+            val label = if (hm == "00:00" && day.isNotEmpty()) day else hm
             c.drawText(label, x + 6f, contentTop - 14f, textPaint)
             t += step
         }
@@ -397,10 +395,9 @@ class AllEpgView @JvmOverloads constructor(
             textPaint.isFakeBoldText = false
 
             val dur = EpgAllLogic.minutes(p)
-            val n0 = System.currentTimeMillis() / 1000
-            // Для архива прошлых дней показываем день перед временем, иначе «20:00–21:30» непонятно.
+            // День перед временем: сегодня → вчера → dd.MM. Без него «20:00–21:30» непонятно в архиве.
             val day = dateLabel(p.s)
-            val dayPrefix = if (day != dateLabel(n0) && day.isNotEmpty()) "$day " else ""
+            val dayPrefix = if (day.isNotEmpty()) "$day " else ""
             val info = "$dayPrefix${localHm(p.s)}–${localHm(p.e)}   ·   ${dur} ${L.t("мин")}"
             textPaint.textSize = 18f * scale
             textPaint.color = accent
