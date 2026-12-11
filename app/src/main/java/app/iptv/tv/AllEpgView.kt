@@ -49,6 +49,7 @@ class AllEpgView @JvmOverloads constructor(
     private val clipRect = RectF()
 
     var onRowClick: ((Int, Prog?) -> Unit)? = null
+    private var motionX = 0f
 
     /** Логотип из кэша; если его нет — запускаем загрузку и перерисовываем по готовности. */
     private fun logoOf(url: String): Drawable? {
@@ -181,15 +182,24 @@ class AllEpgView @JvmOverloads constructor(
         return (a shl 24) or (color and 0x00FFFFFF)
     }
 
+    /** Передача под точкой касания (по времени), либо null если клик по пустому месту. */
+    private fun progAt(row: Int, x: Float): Prog? {
+        val list = rows.getOrNull(row)?.programs ?: return null
+        if (x < colW) return null
+        val t = start + ((x - colW) / (width - colW).toFloat()) * span
+        return list.firstOrNull { it.s <= t && t < it.e }
+            ?: list.firstOrNull { it.s > t }
+    }
+
     override fun performClick(): Boolean {
-        val y = (motionY - headerH).toInt() / rowH
-        if (y in rows.indices) onRowClick?.invoke(y, selectedProg)
+        val row = (motionY - headerH).toInt() / rowH
+        if (row in rows.indices) onRowClick?.invoke(row, progAt(row, motionX))
         return super.performClick()
     }
 
     private var motionY = 0f
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
-        motionY = event.y
+        motionX = event.x; motionY = event.y
         if (event.action == android.view.MotionEvent.ACTION_UP) performClick()
         return true
     }
