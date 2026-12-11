@@ -75,6 +75,19 @@ class AllEpgView @JvmOverloads constructor(
         return null
     }
 
+    /** Рисует логотип с сохранением пропорций внутри области [boxW]×[boxH] с верхним левым углом (left, top). */
+    private fun drawLogo(c: Canvas, logo: Drawable, left: Float, top: Float, boxW: Float, boxH: Float) {
+        val iw = logo.intrinsicWidth
+        val ih = logo.intrinsicHeight
+        val scale = if (iw > 0 && ih > 0) min(boxW / iw, boxH / ih) else 1f
+        val w = (iw * scale).toInt().coerceAtLeast(1)
+        val h = (ih * scale).toInt().coerceAtLeast(1)
+        val l = (left + (boxW - w) / 2f).toInt()
+        val t = (top + (boxH - h) / 2f).toInt()
+        logo.setBounds(l, t, l + w, t + h)
+        logo.draw(c)
+    }
+
     fun setData(
         list: List<ChannelRow>, start: Long, span: Long, selectedRow: Int,
         selectedProg: Prog?, kind: Kind = Kind.LIVE,
@@ -166,17 +179,7 @@ class AllEpgView @JvmOverloads constructor(
             textPaint.isFakeBoldText = i == selectedRow
             val logo = row.logo ?: logoOf(row.channel.logo)
             if (logo != null) {
-                val boxW = 64 * UiScale.f
-                val boxH = 44 * UiScale.f
-                val iw = logo.intrinsicWidth
-                val ih = logo.intrinsicHeight
-                val scale = if (iw > 0 && ih > 0) min(boxW / iw, boxH / ih) else 1f
-                val w = (iw * scale).toInt().coerceAtLeast(1)
-                val h = (ih * scale).toInt().coerceAtLeast(1)
-                val left = 8f
-                val topLogo = top + (rowH - boxH) / 2 + (boxH - h) / 2
-                logo.setBounds(left.toInt(), topLogo.toInt(), left.toInt() + w, topLogo.toInt() + h)
-                logo.draw(c)
+                drawLogo(c, logo, 8f, top + (rowH - 44 * UiScale.f) / 2, 64 * UiScale.f, 44 * UiScale.f)
             }
             val nameX = (8 + 64 + 10) * UiScale.f
             val title = (if (row.favorite) "★ " else "") + row.channel.name
@@ -254,7 +257,7 @@ class AllEpgView @JvmOverloads constructor(
         c.drawRect(0f, 0f, width.toFloat(), h.toFloat(), paint.apply { color = adjustAlpha(Theme.deep, 0.96f) })
         c.drawLine(0f, h.toFloat(), width.toFloat(), h.toFloat(), linePaint.apply { color = adjustAlpha(accent, 0.5f); strokeWidth = 2f })
 
-        val leftW = (width * 0.38f).toInt()
+        val leftW = (width * 0.25f).toInt()
         val rightX = leftW + pad.toInt()
         val rightW = (width - rightX - pad.toInt()).coerceAtLeast(0)
 
@@ -271,13 +274,22 @@ class AllEpgView @JvmOverloads constructor(
             Kind.OLD -> ""
         }
 
-        // Левая колонка.
+        // Левая колонка: логотип канала + название.
+        val logoBox = 56 * UiScale.f
+        val logoTop = 10f * UiScale.f
+        var textX = pad
+        val logo = row?.let { it.logo ?: logoOf(it.channel.logo) }
+        if (logo != null) {
+            drawLogo(c, logo, pad, logoTop, logoBox, logoBox)
+            textX = pad + logoBox + 10f * UiScale.f
+        }
         textPaint.color = accent
         textPaint.textSize = 24f * UiScale.f
         textPaint.isFakeBoldText = true
         val chanTitle = if (row == null) "" else (if (row.favorite) "★ " else "") + row.channel.name
-        c.drawText(TextUtils.ellipsize(chanTitle, textPaint, (leftW - 2 * pad).toFloat(), TextUtils.TruncateAt.END).toString(),
-            pad, 36f * UiScale.f, textPaint)
+        val nameW = (leftW - textX - pad * 0.5f).coerceAtLeast(0f)
+        c.drawText(TextUtils.ellipsize(chanTitle, textPaint, nameW, TextUtils.TruncateAt.END).toString(),
+            textX, 36f * UiScale.f, textPaint)
         textPaint.isFakeBoldText = false
 
         if (p == null) {
