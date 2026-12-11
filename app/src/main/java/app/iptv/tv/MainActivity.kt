@@ -1331,15 +1331,18 @@ class MainActivity : Activity() {
 
     /** Показывает пользовательские категории отдельными кнопками сразу под «Избранное». */
     private fun rebuildCategoryRail() {
-        categoryRail.clear()
         if (!::rail.isInitialized) return
+        // Удаляем только свои кнопки категорий по ссылкам: удаление по индексу ранее срезало
+        // значок «Поиск каналов», оказавшийся на этом месте после добавления «Телепрограммы».
+        categoryRail.forEach { rail.removeView(it) }
+        categoryRail.clear()
         val names = categories.names().filter { it !in hiddenGroups }
-        names.forEachIndexed { index, name ->
+        names.forEach { name ->
             categoryRail += railBtn(R.drawable.ic_rail_category, name, Theme.Rail.CATEGORY) { selectGroup(name) }
         }
-        // индекс 5 — значок поиска (не трогаем), категории идут сразу после него, перед «Группами»
-        rail.removeViews(6, (rail.childCount - 7).coerceAtLeast(0))
-        categoryRail.forEachIndexed { i, button -> rail.addView(button, 6 + i) }
+        // Категории идут перед кнопкой «Группы каналов», не затрагивая остальные значки.
+        val at = if (::railGrp.isInitialized) rail.indexOfChild(railGrp).takeIf { it >= 0 } ?: rail.childCount else rail.childCount
+        categoryRail.forEachIndexed { i, button -> rail.addView(button, at + i) }
         refreshRail()
     }
 
