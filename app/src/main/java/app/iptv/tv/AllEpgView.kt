@@ -51,8 +51,23 @@ class AllEpgView @JvmOverloads constructor(
     private fun localHm(sec: Long): String =
         EpgAllLogic.hhmm(sec, TimeZone.getDefault().getOffset(sec * 1000L) / 1000L)
 
-    private val headerH: Int get() = (48 * scale).toInt()
-    private val infoH: Int get() = (206 * scale).toInt()
+    /** Шкала времени чуть уже, чем было (48*scale), но подписи 20*scale всё ещё влезают. */
+    private val headerH: Int get() = (40 * scale).toInt()
+    /** Минимум панели описания: полоса прогресса и отступ под ней (~178*scale). */
+    private val minInfoH: Int get() = (180 * scale).toInt()
+
+    /**
+     * Панель описания уменьшается ровно настолько, чтобы под ней и шкалой влезло 5 полных строк
+     * сетки и чуть-чуть (четверть) шестой. Больше исходных 206*scale не раздуваем.
+     */
+    private val infoH: Int
+        get() {
+            val max = (206 * scale).toInt()
+            if (height <= 0) return max
+            val gridForFive = 5 * rowH + (rowH * 0.25f).toInt()
+            return (height - headerH - gridForFive).coerceIn(minInfoH, max)
+        }
+
     /** Высота строки — не ниже строки списка «Все каналы» (dp(68): отступы, название, подпись, полоса). */
     private val rowH: Int get() = maxOf((74 * scale).toInt(), dp(68))
     private val colW: Int get() = (270 * scale).toInt()
