@@ -197,6 +197,13 @@ class AllEpgView @JvmOverloads constructor(
         c.drawRect(0f, headerTop.toFloat(), width.toFloat(), contentTop.toFloat(),
             paint.apply { color = adjustAlpha(Theme.deep, 0.98f) })
 
+        // Текущее время над колонкой каналов: жирным, акцентным цветом.
+        textPaint.textSize = 20f * scale
+        textPaint.color = accent
+        textPaint.isFakeBoldText = true
+        c.drawText(localHm(System.currentTimeMillis() / 1000), 8f * scale, contentTop - 14f, textPaint)
+        textPaint.isFakeBoldText = false
+
         // Шкала времени: каждые 30 минут. Рисуем ДО клипа, иначе шапка обрезается.
         val step = EpgAllLogic.STEP
         val first = ((start + step - 1) / step) * step
