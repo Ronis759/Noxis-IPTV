@@ -115,4 +115,44 @@ class EpgAllLogicTest {
         assertEquals(30, EpgAllLogic.minutes(Prog(0, 1800, "a")))
         assertEquals(46, EpgAllLogic.minutes(Prog(0, 2701, "a")))
     }
+
+    @Test
+    fun reveal_deepArchiveMovesWindowFarBack() {
+        // Архив на 10 часов назад: окно уезжает вместе с выделением, без «4-часового» предела.
+        val p = Prog(0, 3600, "давняя передача")
+        val span = 9000L
+        val floor = 0L
+        assertEquals(0L, EpgAllLogic.reveal(p, 75000, span, floor))
+    }
+
+    @Test
+    fun reveal_neverBeforeProgramFloor() {
+        // Нижняя граница — первая передача канала: раньше неё окно не уходит.
+        val p = Prog(1000, 2800, "a")
+        assertEquals(1000L, EpgAllLogic.reveal(p, 50000, 9000, 1000))
+    }
+
+    @Test
+    fun neighbor_stopsAtFirstAndLastProgram() {
+        val many = (0..40).map { Prog(it * 3600L, (it + 1) * 3600L, "p$it") }
+        assertEquals(many.first(), EpgAllLogic.neighbor(many, many.first(), -1, 0))
+        assertEquals(many.last(), EpgAllLogic.neighbor(many, many.last(), 1, 0))
+        assertEquals(many[20], EpgAllLogic.neighbor(many, many[19], 1, 0))
+    }
+
+    @Test
+    fun blocks_crossingMidnightStillCuts() {
+        // Окно через полночь: передача до и после полуночи режется по границе окна.
+        val midnight = 86400L
+        val list = listOf(
+            Prog(midnight - 3600, midnight, "до полуночи"),
+            Prog(midnight, midnight + 3600, "после полуночи")
+        )
+        val b = EpgAllLogic.blocks(list, midnight - 1800, 3600)
+        assertEquals(2, b.size)
+        assertEquals(midnight - 1800, b[0].from)
+        assertEquals(midnight, b[0].to)
+        assertEquals(midnight, b[1].from)
+        assertEquals(midnight + 1800, b[1].to)
+    }
 }
