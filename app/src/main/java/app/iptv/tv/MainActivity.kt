@@ -426,6 +426,20 @@ class MainActivity : Activity() {
             toast(L.t("Поток не отвечает"))
         }
     }
+
+    /** Диагностика: если поток висит в буферизации, показываем состояние на экране. */
+    private val diagRun = Runnable {
+        if (player.playbackState == Player.STATE_BUFFERING && !player.isPlaying) {
+            val info = "state=BUFFERING\nhls=$triedHls\nurl=${Iptv.redactUrl(lastUrl)}\nua=${Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }}"
+            android.util.Log.e("NoxisPlayback", "DIAG $info")
+            showOverlayDialog(L.t("Диагностика потока"), TextView(this@MainActivity).apply {
+                text = info
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }, 0, false, 640, false, L.t("OK") to {})
+        }
+    }
     private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock() }
     // пока виден инфобар в архиве / при перемотке — полоса прогресса следует за позицией воспроизведения
     private val seekTick: Runnable = object : Runnable {
@@ -553,6 +567,7 @@ class MainActivity : Activity() {
         playbackListener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 ui.removeCallbacks(stallRun)
+                ui.removeCallbacks(diagRun)
                 ui.removeCallbacks(showBuf); bufView.visibility = View.GONE
                 when (state) {
                     // Кружок показывается, только если поток действительно долго молчит:
@@ -560,6 +575,7 @@ class MainActivity : Activity() {
                     // Обычная задержка старта IPTV-потока (до 2 с) остаётся незамеченной.
                     Player.STATE_BUFFERING -> {
                         ui.postDelayed(stallRun, 20000)
+                        ui.postDelayed(diagRun, 12000)
                         ui.postDelayed(showBuf, if (readyMode == null) bufDelayFresh else bufDelayStall)
                     }
                     Player.STATE_READY -> {
@@ -3421,7 +3437,10 @@ class MainActivity : Activity() {
     private fun playUrl(url: String, hls: Boolean = false) {
         lastUrl = url; triedHls = hls
         val mi = MediaItem.Builder().setUri(url)
-        if (hls) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
+        // Явно помечаем HLS и по пути до '?' — иначе ссылка вида index.m3u8?token=… не распознаётся
+        // как плейлист (расширение не в конце строки), и плеер висит в буферизации.
+        val isHls = hls || url.substringBefore('?').substringBefore('#').endsWith(".m3u8", ignoreCase = true)
+        if (isHls) mi.setMimeType(MimeTypes.APPLICATION_M3U8)
         // архив: начинаем с запомненной позиции (или с места обрыва при переподключении)
         if (arch != null && startPos > 0) player.setMediaItem(mi.build(), startPos) else player.setMediaItem(mi.build())
         player.prepare()
