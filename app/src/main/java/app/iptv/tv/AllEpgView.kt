@@ -241,12 +241,12 @@ class AllEpgView @JvmOverloads constructor(
                     c.save()
                     c.clipRect(clipRect)
                     textPaint.color = Color.WHITE
-                    textPaint.textSize = 18f * UiScale.f
+                    textPaint.textSize = 20f * UiScale.f   // как название канала в списке «Все каналы»
                     c.drawText(TextUtils.ellipsize(b.prog.title, textPaint, clipRect.width() - 16f, TextUtils.TruncateAt.END).toString(),
-                        clipRect.left + 8f, clipRect.top + 22f * UiScale.f, textPaint)
-                    subPaint.textSize = 15f * UiScale.f
+                        clipRect.left + 8f, clipRect.top + 24f * UiScale.f, textPaint)
+                    subPaint.textSize = 16f * UiScale.f   // как подпись в списке «Все каналы»
                     c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
-                        clipRect.left + 8f, clipRect.top + 42f * UiScale.f, subPaint)
+                        clipRect.left + 8f, clipRect.top + 46f * UiScale.f, subPaint)
                     // Архивная передача — белая полоса 50% на правом краю плашки (шириной 20 dp).
                     if (b.prog.e <= n && !live && archiveMark(b.prog)) {
                         val stripW = 20f * UiScale.f
