@@ -104,22 +104,26 @@ class AllEpgView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun scrollByRows(delta: Int) {
-        scrollY = (scrollY + delta * rowH).coerceIn(0, maxOf(0, rows.size * rowH + headerH - height))
-        invalidate()
+    /** Максимальный сдвиг прокрутки: нижняя строка должна встать над нижним краем экрана. */
+    private fun maxScroll(): Int {
+        val contentH = infoH + headerH + rows.size * rowH
+        return maxOf(0, contentH - height)
     }
 
-    /** Сдвигаем прокрутку так, чтобы выбранная строка была видна под панелью описания. */
+    /**
+     * Держим выбранную строку в видимой части сетки (между панелью описания и низом экрана).
+     * Координаты строк считаем от начала сетки: панель [infoH] сверху, прокрутка [scrollY] сдвигает
+     * содержимое вверх, поэтому экранная координата строки = infoH + headerH + i*rowH - scrollY.
+     */
     private fun keepSelectionVisible() {
-        if (height <= 0) return
-        val rowTop = headerH + selectedRow * rowH
+        if (height <= 0 || rows.isEmpty()) return
+        val rowTop = infoH + headerH + selectedRow * rowH - scrollY
         val rowBottom = rowTop + rowH
-        val viewTop = infoH + scrollY
+        val viewTop = infoH
         val viewBottom = height
-        if (rowTop < viewTop) scrollY = (rowTop - infoH).coerceAtLeast(0)
-        else if (rowBottom > viewBottom) scrollY = rowBottom - height
-        val max = maxOf(0, rows.size * rowH + headerH - height)
-        scrollY = scrollY.coerceIn(0, max)
+        if (rowBottom > viewBottom) scrollY += rowBottom - viewBottom
+        else if (rowTop < viewTop) scrollY -= viewTop - rowTop
+        scrollY = scrollY.coerceIn(0, maxScroll())
     }
 
     private fun timeX(t: Long): Float {

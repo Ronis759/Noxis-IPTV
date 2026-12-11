@@ -342,6 +342,7 @@ class MainActivity : Activity() {
     private var askedStorage = false      // разрешение на запись в «Загрузки» (Android 6–9) уже запрашивали
     private var restoring = false          // настройки восстановлены из файла: onStop не должен затирать их своими данными
     @Volatile private var plEpgUrl = ""   // адрес программы из заголовка плейлиста (url-tvg)
+    @Volatile private var plEpgBySrc = emptyMap<String, String>()   // url-tvg по ключу каждого плейлиста
 
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
@@ -3274,7 +3275,6 @@ class MainActivity : Activity() {
                 onRowClick = { row, p ->
                     epgAllRow = row
                     epgAllProg = p
-                    epgAll?.scrollByRows(0)
                     ensureEpgSelection()
                     epgAllMenu()
                 }
@@ -3359,8 +3359,6 @@ class MainActivity : Activity() {
             }
         }
         renderEpgAll()
-        // Прокрутка строки следует за фокусом только при движении по каналам.
-        if (rowDelta != 0) epgAll?.scrollByRows(0)
     }
 
     /* ---------- воспроизведение ---------- */
@@ -5833,6 +5831,7 @@ class MainActivity : Activity() {
                             ld.list.ch.map { c -> c.apply { src = k; srcName = sourceName(k) } }
                         }.let { Iptv.assignKeys(it) }
                         val cachedEpgUrl = cached.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
+                        plEpgBySrc = cached.associate { it.first to it.second.list.epgUrl }
                         runOnUiThread {
                             if (gen != loadGen.get() || isFinishing || isDestroyed || chans.isNotEmpty()) return@runOnUiThread
                             applyChannels(cachedChannels, "", quiet = true)
@@ -5853,6 +5852,7 @@ class MainActivity : Activity() {
                     ld.list.ch.map { c -> c.apply { src = k; srcName = sourceName(k) } }
                 }.let { Iptv.assignKeys(it) }
                 val epgUrl = loaded.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
+                plEpgBySrc = loaded.associate { it.first to it.second.list.epgUrl }
                 val fromCache = loaded.any { it.second.fromCache }
                 val failed = srcKeys.size - loaded.size
                 if (gen != loadGen.get()) return@Thread
@@ -5891,20 +5891,25 @@ class MainActivity : Activity() {
      * [silent] — без уведомлений и без сообщений об ошибке, если программа уже есть на экране (автоматические обновления).
      */
     /**
-     * Источники программы: у каждого плейлиста свой адрес из формы; общий адрес (Настройки →
-     * Телепрограмма) или url-tvg из M3U — запасной, если у плейлиста своего нет.
+     * Источники программы по приоритету:
+     * 1) адрес, заданный именно для плейлиста в настройках;
+     * 2) url-tvg из самого плейлиста (в том числе добавленного источника);
+     * 3) общая ссылка XMLTV из настроек;
+     * 4) встроенная ссылка по умолчанию.
      */
     private fun epgSources(chs: List<Channel>, plEpg: String): List<EpgSource> {
         if (chs.isEmpty()) return emptyList()
         val global = (prefs.getString("epg", "") ?: "").trim()
-            .ifEmpty { plEpg }.ifEmpty { getString(R.string.default_epg) }
+        val fallback = global.ifEmpty { plEpg }.ifEmpty { getString(R.string.default_epg) }
         val byKey = savedPlaylists().associateBy({ it.pl }, { it.epg.trim() })
+        // Адрес из M3U (url-tvg) запомнен по ключу каждого плейлиста при загрузке.
         val tzs = epgTzMap()
         return chs.groupBy { it.src }.mapNotNull { (key, list) ->
             val own = byKey[key].orEmpty()
-            val url = own.ifEmpty { global }
+            val fromM3u = plEpgBySrc[key].orEmpty().ifEmpty { plEpg }
+            val url = own.ifEmpty { fromM3u }.ifEmpty { fallback }
             if (url.isEmpty()) null else EpgSource(url, list, tzs[url] ?: tzMin())
-        }.ifEmpty { listOf(EpgSource(global, chs, tzs[global] ?: tzMin())) }
+        }.ifEmpty { listOf(EpgSource(fallback, chs, tzs[fallback] ?: tzMin())) }
     }
 
     private fun loadEpgNow(chs: List<Channel>, plEpg: String, force: Boolean, tz: Int, gen: Int = loadGen.get(), silent: Boolean = !force, haveData: Boolean = false) {
