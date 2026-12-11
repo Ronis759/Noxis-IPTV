@@ -98,6 +98,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var hudBox: LinearLayout
     private lateinit var btHudAudio: TextView   // активный значок ♫ в инфобаре — выбор звука и субтитров
+    private lateinit var btHudDesc: TextView    // активный значок ⓘ в инфобаре — подробное описание передачи
     private lateinit var hudT: TextView
     private lateinit var hudP: TextView
     private lateinit var hudLeft: TextView
@@ -429,7 +430,7 @@ class MainActivity : Activity() {
     }
     private val hideHud = Runnable {
         // кнопки дорожек скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
+        if (::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
         hudBox.visibility = View.GONE; updateClock()
     }
     /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
@@ -753,12 +754,13 @@ class MainActivity : Activity() {
                 val fill = (0x2A shl 24) or 0xFFFFFF
                 val hot = (0x45 shl 24) or 0xFFFFFF
                 background = Glass.bg(fill, hot, 7f)
-                // По умолчанию не фокусируем: фокус ставится только по кнопке ► (см. focusHudAudio)
+                // По умолчанию не фокусируем: фокус ставится по кнопке ► (см. focusHudDesc)
                 isFocusable = false
                 isClickable = true
                 contentDescription = desc
             }
         }
+        btHudDesc = activeBadge(L.t("ⓘ Описание"), L.t("Подробное описание передачи"))
         btHudAudio = activeBadge(L.t("♫"), L.t("Звуковая дорожка и субтитры"))
         badgeEpg.apply {
             isFocusable = false   // тоже только по фокусу с ♫ кнопкой ►
@@ -766,14 +768,18 @@ class MainActivity : Activity() {
             contentDescription = L.t("Обновить телепрограмму")
             setOnClickListener { refreshEpgNow() }
         }
-        btHudAudio.id = View.generateViewId(); badgeEpg.id = View.generateViewId()
+        btHudDesc.id = View.generateViewId(); btHudAudio.id = View.generateViewId(); badgeEpg.id = View.generateViewId()
+        // Цепочка фокуса: Описание → ♫ → EPG (и назад).
+        btHudDesc.nextFocusRightId = btHudAudio.id
+        btHudAudio.nextFocusLeftId = btHudDesc.id
         btHudAudio.nextFocusRightId = badgeEpg.id
         badgeEpg.nextFocusLeftId = btHudAudio.id
+        btHudDesc.setOnClickListener { expandOsd() }
         btHudAudio.setOnClickListener { showAudio() }
         hudBadges = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps, btHudAudio, badgeEpg)) {
+            for (b in listOf(badgeRes, badgeVCodec, badgeACodec, badgeBitrate, badgeFps, btHudDesc, btHudAudio, badgeEpg)) {
                 addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
             }
         }
@@ -2136,6 +2142,13 @@ class MainActivity : Activity() {
         updateHudTrackButtons()
     }
 
+    /** Фокус на «Описание» ставим по повторному OK или кнопке ►: временно включаем фокусируемость. */
+    private fun focusHudDesc() {
+        if (!::btHudDesc.isInitialized) return
+        btHudDesc.isFocusable = true
+        btHudDesc.requestFocus()
+    }
+
     /** Фокус на ♫ ставим только по кнопке ►: временно включаем фокусируемость. */
     private fun focusHudAudio() {
         if (!::btHudAudio.isInitialized) return
@@ -2152,9 +2165,10 @@ class MainActivity : Activity() {
 
     /** Снимаем фокус с активных значков и снова делаем их нефокусируемыми. */
     private fun unfocusHudBadges() {
-        if (!::btHudAudio.isInitialized) return
-        if (btHudAudio.hasFocus() || badgeEpg.hasFocus()) {
+        if (!::btHudDesc.isInitialized) return
+        if (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus()) {
             currentFocus?.clearFocus()
+            btHudDesc.isFocusable = false
             btHudAudio.isFocusable = false
             badgeEpg.isFocusable = false
         }
@@ -2244,7 +2258,7 @@ class MainActivity : Activity() {
         if (cur == null) return
         if (osdBig) collapseOsd()   // сменили канал при открытой панели описания — закрываем её
         // При открытии OSD фокуса на активных значках нет — он появится только по ►.
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
+        if (::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
         fillHud()
         frostFrame()
         hudBox.visibility = View.VISIBLE
@@ -3450,7 +3464,7 @@ class MainActivity : Activity() {
     /** OK при просмотре: true — показать инфобар канала (повторное OK открывает список), false — сразу открыть список каналов. */
     private fun okInfo() = prefs.getString("okact", "info") != "list"
 
-    private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (повторное OK — описание передачи)") else L.t("список каналов")
+    private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (повторное OK — фокус на описание)") else L.t("список каналов")
 
     /** Инфобар канала виден (в архиве — панель перемотки). */
     private fun osdVisible() = hudBox.visibility == View.VISIBLE || seekBox.visibility == View.VISIBLE || osdPanel.visibility == View.VISIBLE
@@ -3465,6 +3479,8 @@ class MainActivity : Activity() {
      * Плашка канала остаётся на месте. Открывается вторым OK в прямом эфире и долгим OK в архиве.
      */
     private fun expandOsd() {
+        // Открываем панель — снимаем фокус со значков инфобара, чтобы пластина не висела над панелью.
+        if (::btHudDesc.isInitialized) unfocusHudBadges()
         val c = cur ?: return
         val p = arch ?: nowProg(c) ?: run {
             toast(L.t("Для текущего канала нет программы передач"))
@@ -6319,17 +6335,26 @@ class MainActivity : Activity() {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) typeDigit(dg)
             return true
         }
-        // Активные значки в инфобаре: ♫ — звук/субтитры, EPG — обновить программу.
-        // При показанном OSD кнопка ► переводит фокус на ♫; ◄/► двигают фокус между ♫ и EPG,
-        // OK активирует значок через его OnClickListener, «Назад» снимает фокус.
-        if (::btHudAudio.isInitialized && (btHudAudio.hasFocus() || badgeEpg.hasFocus())) {
+        // Активные значки в инфобаре: ⓘ Описание → ♫ → EPG.
+        // ◄/► двигают фокус по цепочке, OK активирует значок, «Назад» снимает фокус.
+        if (::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())) {
             when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (e.action == KeyEvent.ACTION_DOWN) focusHudAudio()
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        when {
+                            badgeEpg.hasFocus() -> focusHudAudio()
+                            btHudAudio.hasFocus() -> focusHudDesc()
+                        }
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (e.action == KeyEvent.ACTION_DOWN) focusHudEpg()
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        when {
+                            btHudDesc.hasFocus() -> focusHudAudio()
+                            btHudAudio.hasFocus() -> focusHudEpg()
+                        }
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -6347,12 +6372,12 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // При открытом OSD фокуса на ♫ нет; он появляется только по нажатию ► на пульте.
-        // Если фокус уже на самих значках — он обработан блоком выше, сюда не попадаем.
-        if (::btHudAudio.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() &&
+        // При открытом OSD фокуса на значках нет; он появляется только по нажатию ► на пульте —
+        // ► входит в цепочку с первого значка «Описание».
+        if (::btHudDesc.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() &&
             k == KeyEvent.KEYCODE_DPAD_RIGHT && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
             ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
-            focusHudAudio()
+            focusHudDesc()
             return true
         }
         // открыта панель описания: ◄ ► листают архив, ▲▼ прокручивают описание, OK включает передачу, «Назад» закрывает
@@ -6500,7 +6525,11 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> when {
                 numBuf.isNotEmpty() -> commitNum()
                 arch != null -> { player.playWhenReady = !player.playWhenReady; showSeek() }
-                okInfo() && !osdVisible() -> showOsd()   // первое OK — инфобар канала, повторное — описание передачи
+                okInfo() && !osdVisible() -> showOsd()   // первое OK — инфобар канала (или перемотка в архиве)
+                hudBox.visibility == View.VISIBLE -> {    // повторное OK — фокус на значке «Описание»
+                    ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
+                    focusHudDesc()
+                }
                 osdVisible() -> expandOsd()
                 else -> openChans()
             }
