@@ -122,7 +122,8 @@ class AllEpgView @JvmOverloads constructor(
         if (height <= 0 || rows.isEmpty()) return
         val rowTop = infoH + headerH + selectedRow * rowH - scrollY
         val rowBottom = rowTop + rowH
-        val viewTop = infoH
+        // Шкала времени закреплена сверху, поэтому строки начинаются ниже неё.
+        val viewTop = infoH + headerH
         val viewBottom = height
         if (rowBottom > viewBottom) scrollY += rowBottom - viewBottom
         else if (rowTop < viewTop) scrollY -= viewTop - rowTop
@@ -147,11 +148,19 @@ class AllEpgView @JvmOverloads constructor(
         // Панель описания выбранной передачи (сверху, как на скриншоте).
         drawInfo(c, infoH)
 
-        val gridTop = infoH - scrollY
-        c.save()
-        c.clipRect(0f, maxOf(infoH, gridTop).toFloat(), width.toFloat(), height.toFloat())
+        // Шкала времени закреплена под панелью описания и не уезжает при прокрутке каналов.
+        val headerTop = infoH
+        val contentTop = infoH + headerH
+        val gridTop = contentTop - scrollY
 
-        // Шкала времени: каждые 30 минут.
+        // Подложка под шкалу, чтобы плашки не просвечивали сквозь цифры при прокрутке.
+        c.drawRect(0f, headerTop.toFloat(), width.toFloat(), contentTop.toFloat(),
+            paint.apply { color = adjustAlpha(Theme.deep, 0.98f) })
+
+        c.save()
+        c.clipRect(0f, contentTop.toFloat(), width.toFloat(), height.toFloat())
+
+        // Шкала времени: каждые 30 минут (рисуется в закреплённой шапке).
         val step = EpgAllLogic.STEP
         val first = ((start + step - 1) / step) * step
         textPaint.textSize = 20f * UiScale.f
@@ -159,19 +168,19 @@ class AllEpgView @JvmOverloads constructor(
         var t = first
         while (t <= start + span) {
             val x = timeX(t)
-            c.drawLine(x, gridTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
-            c.drawText(EpgAllLogic.hhmm(t), x + 6f, gridTop + headerH - 16f, textPaint)
+            c.drawLine(x, headerTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
+            c.drawText(EpgAllLogic.hhmm(t), x + 6f, contentTop - 16f, textPaint)
             t += step
         }
 
         // Строки каналов.
-        val top0 = gridTop + headerH
+        val top0 = gridTop
         for (i in rows.indices) {
             val row = rows[i]
             val top = top0 + i * rowH
             if (top > height) break
             val bottom = min(top + rowH, height)
-            if (bottom <= maxOf(infoH, gridTop)) continue
+            if (bottom <= contentTop) continue
 
             if (i == selectedRow) {
                 c.drawRect(0f, top.toFloat(), width.toFloat(), bottom.toFloat(),
@@ -258,7 +267,7 @@ class AllEpgView @JvmOverloads constructor(
         val now = System.currentTimeMillis() / 1000
         if (now in start..start + span) {
             val x = timeX(now)
-            val topY = maxOf(infoH, gridTop).toFloat()
+            val topY = contentTop.toFloat()
             val halfW = 10f * UiScale.f
             val nowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
             nowPaint.color = (0x80 shl 24) or 0xFFFFFF   // белый, 50% прозрачности
