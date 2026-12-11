@@ -247,6 +247,7 @@ class MainActivity : Activity() {
     private lateinit var railFav: ImageView
     private lateinit var railFind: ImageView
     private lateinit var railGrp: ImageView
+    private lateinit var railMulti: ImageView   // мультивью: 2 / 4 окна
     private val categoryRail = ArrayList<ImageView>()
     private var groupsOpen = false                             // развёрнут список групп рядом с каналами
     private var railHintText: String? = null                   // подпись выбранного значка (показывается в заголовке списка)
@@ -1141,6 +1142,7 @@ class MainActivity : Activity() {
         railFav = railBtn(R.drawable.ic_rail_favorite, L.t("Избранное"), Theme.Rail.FAVORITE) { selectGroup(G_FAV) }
         railFind = railBtn(R.drawable.ic_rail_find, L.t("Поиск каналов"), Theme.Rail.FIND) { openFind() }
         railGrp = railBtn(R.drawable.ic_rail_groups, L.t("Группы каналов"), Theme.Rail.GROUPS) { toggleGroupsOpen() }
+        railMulti = railBtn(R.drawable.ic_rail_multi, L.t("Мультивью (2 и 4 окна)"), Theme.Rail.MULTI) { openMultiView() }
         rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1149,6 +1151,7 @@ class MainActivity : Activity() {
             addView(railUpd); addView(railSet); addView(railArc); addView(railHist); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
+            addView(railMulti)
         }
         rebuildCategoryRail()
         chTitle.setTextColor(Color.WHITE); chTitle.setPadding(0, 0, 0, dp(10))
@@ -1227,7 +1230,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
+    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railFav, railFind, railGrp, railMulti) + categoryRail).any { it.isFocused }
 
     private fun setRailHint(t: String?) { railHintText = t; refreshTitle() }
 
@@ -1309,6 +1312,7 @@ class MainActivity : Activity() {
         styleRail(railFind, findActive)
         categoryRail.forEachIndexed { i, v -> styleRail(v, categories.names().getOrNull(i) == grp) }
         styleRail(railGrp, groupsOpen || grp != G_FAV)
+        styleRail(railMulti, false)
     }
 
     /** Показывает пользовательские категории отдельными кнопками сразу под «Избранное». */
@@ -3221,6 +3225,32 @@ class MainActivity : Activity() {
         addHist(c)
         startUrl(c.url)
         hud()
+    }
+
+    /** Открыть экран мультивью: текущий канал + следующие из упорядоченного списка. */
+    private fun openMultiView() {
+        if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")); return }
+        val list = ordered().map { it.name to it.url }
+        val names = ArrayList<String>()
+        val links = ArrayList<String>()
+        for ((name, url) in list) {
+            if (names.size >= MultiViewLogic.MAX_CHANNELS) break
+            names.add(name); links.add(url)
+        }
+        val current = cur?.name
+        val windowNames = MultiViewLogic.initialChannels(names, current, 4)
+        // Оставляем выбранные каналы первыми, остальные — запас для замены.
+        val picked = ArrayList(windowNames)
+        for (n in names) if (picked.size < MultiViewLogic.MAX_CHANNELS && n !in picked) picked.add(n)
+        val pickedUrls = picked.map { name -> links.getOrNull(names.indexOf(name)).orEmpty() }
+        val i = Intent(this, MultiViewActivity::class.java)
+        i.putStringArrayListExtra(MultiViewActivity.EXTRA_CHANNELS, picked)
+        i.putStringArrayListExtra(MultiViewActivity.EXTRA_URLS, ArrayList(pickedUrls))
+        i.putExtra(MultiViewActivity.EXTRA_COUNT, 2)
+        i.putExtra(MultiViewActivity.EXTRA_ACTIVE, 0)
+        // Освобождаем декодер: мультивью откроет свои плееры, а на возврате onStart() возобновит эфир.
+        player.stop()
+        startActivity(i)
     }
 
     /** [from] — с какой позиции (мс) начать; null — с запомненной. [announce] — показывать сообщение «Архив: …». */
