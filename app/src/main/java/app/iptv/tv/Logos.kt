@@ -84,4 +84,29 @@ object Logos {
             }
         }
     }
+
+    /**
+     * Логотип для собственной отрисовки (сетка EPG): из кэша сразу, иначе фоновая загрузка
+     * с вызовом [onReady] на потоке интерфейса. Возвращает null, пока картинка грузится.
+     */
+    fun bitmap(url: String, onReady: () -> Unit): Bitmap? {
+        if (url.isEmpty() || isBad(url)) return null
+        cache.get(url)?.let { return it }
+        pool.execute {
+            try {
+                val b = Iptv.http(url, false, Iptv.MAX_LOGO)
+                val o = BitmapFactory.Options()
+                o.inJustDecodeBounds = true
+                BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                var s = 1
+                while (o.outWidth / (s * 2) >= 160 && o.outHeight / (s * 2) >= 100) s *= 2
+                val o2 = BitmapFactory.Options(); o2.inSampleSize = s
+                val bm = BitmapFactory.decodeByteArray(b, 0, b.size, o2)
+                if (bm == null) markBad(url, true) else { cache.put(url, bm); ui.post(onReady) }
+            } catch (e: Throwable) {
+                markBad(url, e is HttpCodeException && (e.code == 404 || e.code == 410) || e is TooBigException)
+            }
+        }
+        return null
+    }
 }

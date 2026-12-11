@@ -244,6 +244,7 @@ class MainActivity : Activity() {
     private lateinit var railSet: ImageView
     private lateinit var railArc: ImageView
     private lateinit var railHist: ImageView
+    private lateinit var railGuide: ImageView   // телепрограмма всех каналов (сетка)
     private lateinit var railFav: ImageView
     private lateinit var railFind: ImageView
     private lateinit var railGrp: ImageView
@@ -379,6 +380,15 @@ class MainActivity : Activity() {
     private var arcCands: List<Pair<Int, String>> = emptyList()   // варианты ссылки на архив
     private var arcIdx = 0
     private var guide: Channel? = null   // канал, чья телепрограмма открыта в панели архива
+
+    /* ---------- телепрограмма всех каналов (сетка) ---------- */
+    private var epgAll: AllEpgView? = null
+    private var epgAllRows: List<Channel> = emptyList()   // каналы текущей группы
+    private var epgAllStart = 0L
+    private var epgAllSpan = EpgAllLogic.DEFAULT_SPAN
+    private var epgAllRow = 0
+    private var epgAllProg: Prog? = null
+    private val epgAllOpen: Boolean get() = epgAll?.visibility == View.VISIBLE
     private lateinit var btStart: Button
     private lateinit var btOpenMode: Button   // что показывать при открытии списка: каналы или группы
     private lateinit var btZap: Button
@@ -1138,6 +1148,7 @@ class MainActivity : Activity() {
             showHistoryClear()
             true
         }
+        railGuide = railBtn(R.drawable.ic_rail_guide, L.t("Телепрограмма всех каналов"), Theme.Rail.GUIDE) { openEpgAll() }
         railFav = railBtn(R.drawable.ic_rail_favorite, L.t("Избранное"), Theme.Rail.FAVORITE) { selectGroup(G_FAV) }
         railFind = railBtn(R.drawable.ic_rail_find, L.t("Поиск каналов"), Theme.Rail.FIND) { openFind() }
         railGrp = railBtn(R.drawable.ic_rail_groups, L.t("Группы каналов"), Theme.Rail.GROUPS) { toggleGroupsOpen() }
@@ -1146,7 +1157,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Theme.deep)
             setPadding(dp(2), dp(16), dp(2), dp(16))
-            addView(railUpd); addView(railSet); addView(railArc); addView(railHist); addView(railFav); addView(railFind)
+            addView(railUpd); addView(railSet); addView(railArc); addView(railHist); addView(railGuide); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
         }
@@ -1227,7 +1238,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
+    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railGuide, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
 
     private fun setRailHint(t: String?) { railHintText = t; refreshTitle() }
 
@@ -1309,6 +1320,7 @@ class MainActivity : Activity() {
         styleRail(railFind, findActive)
         categoryRail.forEachIndexed { i, v -> styleRail(v, categories.names().getOrNull(i) == grp) }
         styleRail(railGrp, groupsOpen || grp != G_FAV)
+        styleRail(railGuide, epgAllOpen)
     }
 
     /** Показывает пользовательские категории отдельными кнопками сразу под «Избранное». */
@@ -2057,7 +2069,7 @@ class MainActivity : Activity() {
         updateClock()
     }
     private fun closePanels() { showPanel(null); updateClock() }
-    private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE
+    private fun panelOpen() = chPanel.visibility == View.VISIBLE || arPanel.visibility == View.VISIBLE || setup.visibility == View.VISIBLE || epgAllOpen
 
     /** Показывает/скрывает часы: только если включены в настройках и нет открытых панелей/меню. */
     private fun updateClock() {
@@ -3176,6 +3188,118 @@ class MainActivity : Activity() {
         if (pos > 60000 && pos < total - 60000) resume[k] = pos
         while (resume.size > 20) resume.remove(resume.keys.first())
         prefs.edit().putString("resume", resume.entries.joinToString("\n") { "${it.value}|${it.key}" }).apply()
+    }
+
+    /* ---------- телепрограмма всех каналов (сетка) ---------- */
+
+    /** Каналы текущей группы (то, что видно в списке слева); при пустой группе — все каналы. */
+    private fun epgAllChannels(): List<Channel> {
+        val base = ordered().filter { !isHiddenChannel(it) }
+        val inGroup = when {
+            grp == G_FAV -> base.filter { isFav(it) }
+            grp == G_HIST -> { val m = base.associateBy { it.okey }; history.mapNotNull { m[it] } }
+            grp == G_ALL -> base
+            else -> base.filter { it.group == grp }
+        }
+        return if (inGroup.isEmpty()) base else inGroup
+    }
+
+    /** Перерисовывает сетку по текущим [epgAllRows]/[epgAllStart]. */
+    private fun renderEpgAll() {
+        val v = epgAll ?: return
+        if (epgAllRows.isEmpty()) return
+        if (epgAllRow !in epgAllRows.indices) epgAllRow = 0
+        val rows = epgAllRows.map { c ->
+            val list = epg[ c.eid ] ?: emptyList()
+            AllEpgView.ChannelRow(c, list, favorite = isFav(c))
+        }
+        v.setData(rows, epgAllStart, epgAllSpan, epgAllRow, epgAllProg)
+    }
+
+    /** Открыть сетку телепрограммы: каналы текущей группы, окно вокруг текущего времени. */
+    private fun openEpgAll() {
+        if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")); return }
+        if (epgAll == null) {
+            epgAll = AllEpgView(this).apply {
+                visibility = View.GONE
+                alpha = 0f
+                onRowClick = { row, _ -> epgAllRow = row; epgAllMenu() }
+            }
+            root.addView(epgAll, FrameLayout.LayoutParams(-1, -1))
+        }
+        epgAllRows = epgAllChannels()
+        if (epgAllRows.isEmpty()) { toast(L.t("Нет каналов для показа")); return }
+        epgAllRow = epgAllRows.indexOfFirst { it === cur }.takeIf { it >= 0 } ?: 0
+        epgAllStart = EpgAllLogic.scroll(0, 1, epgAllSpan, 0) // с начала текущего получаса
+        val n = now()
+        epgAllStart = ((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - EpgAllLogic.STEP
+        if (epgAllStart < 0) epgAllStart = 0
+        epgAllProg = null
+        renderEpgAll()
+        epgAll?.visibility = View.VISIBLE
+        SpringAnim.appear(epgAll!!, SpringAnim.CENTER)
+        refreshRail()
+    }
+
+    private fun closeEpgAll() {
+        epgAll?.visibility = View.GONE
+        refreshRail()
+    }
+
+    /** Выбранная передача в сетке: текущая в строке или ближайшая к началу окна. */
+    private fun selectedEpgProg(): Prog? {
+        val c = epgAllRows.getOrNull(epgAllRow) ?: return null
+        val l = epg[c.eid] ?: return null
+        val p = epgAllProg
+        if (p != null && l.any { it.s == p.s && it.e == p.e }) return p
+        return l.getOrNull(EpgAllLogic.currentIndex(l, epgAllStart + epgAllSpan / 3))
+    }
+
+    /** OK в сетке — меню действий с передачей. */
+    private fun epgAllMenu() {
+        val c = epgAllRows.getOrNull(epgAllRow) ?: return
+        val p = selectedEpgProg()
+        if (p == null) { toast(L.t("Для этого канала нет программы передач")); return }
+        val n = now()
+        val canArchive = p.e <= n && Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
+        val items = ArrayList<String>()
+        if (p.s <= n && p.e > n) items.add(L.t("Смотреть канал"))
+        if (canArchive) items.add(L.t("Архив передачи"))
+        if (p.s > n) items.add(if (hasReminder(c, p)) L.t("Снять напоминание") else L.t("Напомнить"))
+        items.add(L.t("Описание передачи"))
+        showChoice(L.f("{0} · {1}", c.name, p.title), items, 0) { w ->
+            val item = items[w]
+            when {
+                item == L.t("Смотреть канал") -> { setZap(); playChan(c); closeEpgAll() }
+                item == L.t("Архив передачи") -> { setZap(); playChan(c); closeEpgAll(); playArch(p) }
+                item == L.t("Напомнить") || item == L.t("Снять напоминание") -> { toggleReminder(c, p); renderEpgAll() }
+                else -> {
+                    val text = buildString {
+                        append(EpgAllLogic.hhmm(p.s)).append("–").append(EpgAllLogic.hhmm(p.e))
+                        if (p.description.isNotEmpty()) append("\n\n").append(p.description)
+                    }
+                    android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
+                        .setTitle(p.title)
+                        .setMessage(text)
+                        .setPositiveButton(L.t("OK"), null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    /** Прокрутка сетки: [dr] — направление по времени, [rowDelta] — по каналам. */
+    private fun moveEpgAll(dr: Int, rowDelta: Int) {
+        if (rowDelta != 0) {
+            epgAllRow = (epgAllRow + rowDelta).coerceIn(0, epgAllRows.size - 1)
+            epgAllProg = null
+        }
+        if (dr != 0) {
+            val min = ((now() / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
+            epgAllStart = EpgAllLogic.scroll(epgAllStart, dr, epgAllSpan, maxOf(0L, min))
+            epgAllProg = null
+        }
+        renderEpgAll()
     }
 
     /* ---------- воспроизведение ---------- */
@@ -5917,6 +6041,20 @@ class MainActivity : Activity() {
                 }
                 else -> return super.dispatchKeyEvent(e)
             }
+        }
+        if (epgAllOpen) {
+            when (k) {
+                KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) closeEpgAll(); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAll(0, -1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (e.action == KeyEvent.ACTION_DOWN) moveEpgAll(0, 1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(-1, 0); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(1, 0); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) epgAllMenu()
+                    return true
+                }
+            }
+            return true
         }
         if (panelOpen()) {
             // телепрограмма рядом со списком каналов: «←» из списка передач или «Назад» возвращает к выбору канала
