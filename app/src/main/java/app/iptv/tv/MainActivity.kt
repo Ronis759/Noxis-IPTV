@@ -421,7 +421,10 @@ class MainActivity : Activity() {
     private val maxRetries = 5
     private val retryRun = Runnable { if (lastUrl.isNotEmpty()) playUrl(lastUrl, retryHls) }
     private val stallRun = Runnable {
-        if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && !scheduleRetry()) toast(L.t("Поток не отвечает"))
+        if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && !scheduleRetry()) {
+            android.util.Log.e("NoxisPlayback", "STALL url=${Iptv.redactUrl(lastUrl)} state=${player.playbackState} ua=${Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }}")
+            toast(L.t("Поток не отвечает"))
+        }
     }
     private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock() }
     // пока виден инфобар в архиве / при перемотке — полоса прогресса следует за позицией воспроизведения
@@ -521,10 +524,8 @@ class MainActivity : Activity() {
         Iptv.goodUa = prefs.getString("gua", "")?.ifEmpty { null }
         httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA })
-            // Разрешаем редиректы http ↔ https внутри потока: некоторые HLS-плейлисты ссылаются
-            // на другой хост/порт (например cdn → nx:8880). Без этого плеер висит в буферизации.
-            // Загрузка самого плейлиста каналов (Iptv.connect) по-прежнему блокирует https → http.
-            .setAllowCrossProtocolRedirects(true)
+            // Iptv.connect() запрещает переход https → http при загрузке плейлиста; плеер — тоже.
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // Плеер получает тот же User-Agent, с которым сервер ответил на запрос плейлиста
         Iptv.onUa = { ua ->
@@ -591,7 +592,22 @@ class MainActivity : Activity() {
                     return
                 }
                 if ((arch == null || netErr) && scheduleRetry()) return
-                toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
+                // Диагностика: пишем полную цепочку причин в Logcat и показываем в окне,
+                // чтобы можно было скопировать точный текст (toast обрезает длинные строки).
+                var cause: Throwable? = error
+                val chain = StringBuilder()
+                while (cause != null) {
+                    if (chain.isNotEmpty()) chain.append("\n← ")
+                    chain.append(cause.javaClass.simpleName).append(": ").append(cause.message)
+                    cause = cause.cause
+                }
+                android.util.Log.e("NoxisPlayback", "code=${error.errorCodeName} url=${Iptv.redactUrl(lastUrl)}\n$chain")
+                showOverlayDialog(L.t("Ошибка воспроизведения"), TextView(this@MainActivity).apply {
+                    text = "${error.errorCodeName}\n$chain\n\n${Iptv.redactUrl(lastUrl)}"
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
+                }, 0, false, 640, false, L.t("OK") to {})
             }
         }
         tracksListener = object : Player.Listener {
@@ -3428,6 +3444,7 @@ class MainActivity : Activity() {
         retries++
         if (arch != null && readyMode != null && player.currentPosition >= 0) startPos = player.currentPosition
         retryHls = readyMode == true
+        android.util.Log.e("NoxisPlayback", "RETRY $retries/$maxRetries hls=$retryHls url=${Iptv.redactUrl(lastUrl)} ua=${Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }}")
         toast(L.f("Связь потеряна, повтор {0} из {1}…", retries, maxRetries))
         ui.removeCallbacks(retryRun)
         ui.postDelayed(retryRun, minOf(1000L shl (retries - 1), 8000L))
