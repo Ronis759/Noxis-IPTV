@@ -1049,14 +1049,10 @@ class MainActivity : Activity() {
                 val eid = c.eid   // eid может измениться в фоне — фиксируем его на время обработчика
                 when {
                     p.s > n -> {
-                        // на будущую передачу — напоминание; на синтетическую сетку без программы не ставим
+                        // на будущую передачу — диалог «Напомнить / Автопереключение»;
+                        // на синтетическую сетку без программы диалог не показываем
                         if (epg[eid].isNullOrEmpty()) toast(L.t("Для текущего канала нет программы передач"))
-                        else {
-                            val had = hasReminder(c, p)
-                            toggleReminder(c, p); renderProgs(p)
-                            // при установке — «дзинь» и будильник, улетающий в значок строки
-                            if (!had) { Chime.play(); progList.postDelayed({ flyAlarm(pos) }, 80) }
-                        }
+                        else futureProgDialog(c, p, fromGrid = false)
                     }
                     p.s <= n && n < p.e -> { playChan(c); closePanels() }
                     else -> { if (cur !== c) cur = c; playArch(p); closePanels() }
@@ -3321,26 +3317,26 @@ class MainActivity : Activity() {
      * «Напомнить» — в начале передачи окно с отменой и обратным отсчётом 10 секунд;
      * «Переключить автоматически» — в начале передачи сразу включить канал, без окна.
      */
-    private fun futureProgDialog(c: Channel, p: Prog) {
+    private fun futureProgDialog(c: Channel, p: Prog, fromGrid: Boolean = true) {
         val text = hm(p.s) + "–" + hm(p.e) + "\n" + L.f("{0} мин", EpgAllLogic.minutes(p))
-        val has = hasReminder(c, p)
-        val items = arrayOf(
-            if (has) L.t("Снять напоминание") else L.t("Напомнить о передаче"),
-            L.t("Переключить автоматически")
-        )
+        val existing = reminderItem(c, p)
+        // Первая кнопка снимает уже установленное напоминание (обычное или авто).
+        val remindLabel = if (existing != null) L.t("Снять напоминание") else L.t("Напомнить о передаче")
+        val autoLabel = if (existing?.auto == true) L.t("Отменить автопереключение") else L.t("Переключить автоматически")
+        // После выбора обновляем тот список, из которого открыли диалог.
+        val refresh = {
+            if (fromGrid) renderEpgAll() else renderProgs(p)
+        }
         android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
             .setTitle(p.title)
             .setMessage(text)
-            .setSingleChoiceItems(items, -1) { d, w ->
-                d.dismiss()
-                when (w) {
-                    0 -> {
-                        // Повторное нажатие снимает установленное напоминание.
-                        if (has) removeReminder(c, p) else toggleReminder(c, p, auto = false)
-                    }
-                    1 -> toggleReminder(c, p, auto = true)
-                }
-                renderEpgAll()
+            .setPositiveButton(remindLabel) { _, _ ->
+                if (existing != null) removeReminder(c, p) else toggleReminder(c, p, auto = false)
+                refresh()
+            }
+            .setNeutralButton(autoLabel) { _, _ ->
+                if (existing?.auto == true) removeReminder(c, p) else toggleReminder(c, p, auto = true)
+                refresh()
             }
             .setNegativeButton(L.t("Отмена"), null)
             .show()
@@ -6087,6 +6083,10 @@ class MainActivity : Activity() {
     private fun hasReminder(c: Channel, p: Prog): Boolean =
         Reminders.contains(reminders, c.okey, p.s)
 
+    /** Установленное напоминание на передачу [p] канала [c], если есть. */
+    private fun reminderItem(c: Channel, p: Prog): Reminders.Item? =
+        reminders.firstOrNull { it.okey == c.okey && it.s == p.s }
+
     /** Ставит напоминание на будущую передачу. [auto] — переключиться сразу, без окна напоминания. */
     private fun toggleReminder(c: Channel, p: Prog, auto: Boolean = false): Boolean {
         if (p.s <= now()) return false
@@ -6185,7 +6185,9 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(-1, 0); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) moveEpgAll(1, 0); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) epgAllMenu()
+                    // На отпускании: архив/диалог не перехватятся «хвостом» нажатия
+                    // (иначе короткое OK в архиве сразу ставило бы его на паузу).
+                    if (e.action == KeyEvent.ACTION_UP) epgAllMenu()
                     return true
                 }
             }

@@ -29,6 +29,7 @@ object En {
         "Напомнить о передаче" to "Remind me about this show",
         "Снять напоминание" to "Remove reminder",
         "Переключить автоматически" to "Switch automatically",
+        "Отменить автопереключение" to "Cancel auto-switch",
         "Автопереключение установлено: {0}" to "Auto-switch set: {0}",
         "Напоминание установлено: {0}" to "Reminder set: {0}",
         "Напоминание снято: {0}" to "Reminder removed: {0}",
