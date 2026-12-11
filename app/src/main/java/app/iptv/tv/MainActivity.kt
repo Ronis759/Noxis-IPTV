@@ -3223,7 +3223,7 @@ class MainActivity : Activity() {
             epgAll = AllEpgView(this).apply {
                 visibility = View.GONE
                 alpha = 0f
-                onRowClick = { row, _ -> epgAllRow = row; epgAllMenu() }
+                onRowClick = { row, p -> epgAllRow = row; epgAllProg = p; epgAllMenu() }
             }
             root.addView(epgAll, FrameLayout.LayoutParams(-1, -1))
         }
