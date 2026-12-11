@@ -60,6 +60,17 @@ class EpgAllLogicTest {
     }
 
     @Test
+    fun hhmm_withTimezoneOffset() {
+        // UTC+3: как локальные часы приложения.
+        assertEquals("13:00", EpgAllLogic.hhmm(36000, 10800))
+        assertEquals("23:30", EpgAllLogic.hhmm(73800, 10800))
+        // Переход через полночь.
+        assertEquals("02:30", EpgAllLogic.hhmm(84600, 10800))
+        // Отрицательное смещение (UTC-5).
+        assertEquals("05:00", EpgAllLogic.hhmm(36000, -18000))
+    }
+
+    @Test
     fun neighbor_movesWithinListAndStopsAtEdges() {
         assertEquals(progs[1], EpgAllLogic.neighbor(progs, progs[0], 1, 0))
         assertEquals(progs[0], EpgAllLogic.neighbor(progs, progs[1], -1, 0))

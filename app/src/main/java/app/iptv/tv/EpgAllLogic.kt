@@ -56,6 +56,9 @@ object EpgAllLogic {
         return "${(s / 3600).toString().padStart(2, '0')}:${((s % 3600) / 60).toString().padStart(2, '0')}"
     }
 
+    /** То же время, но со смещением часового пояса в секундах (как локальные часы приложения). */
+    fun hhmm(sec: Long, offsetSec: Long): String = hhmm(sec + offsetSec)
+
     /** Индекс передачи в списке по паре (s,e); -1 если её уже нет в программе. */
     fun indexOf(list: List<Prog>, p: Prog?): Int =
         if (p == null) -1 else list.indexOfFirst { it.s == p.s && it.e == p.e }

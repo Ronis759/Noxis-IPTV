@@ -12,6 +12,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.View
+import java.util.TimeZone
 import kotlin.math.min
 
 /**
@@ -41,6 +42,14 @@ class AllEpgView @JvmOverloads constructor(
      * плотности сетка на ТВ с density 2 получалась вдвое мельче списка «Все каналы».
      */
     private val scale: Float get() = UiScale.f * resources.displayMetrics.density
+
+    /**
+     * Время по часовому поясу устройства — как в часах приложения и списке каналов.
+     * [EpgAllLogic.hhmm] без смещения показывает UTC, из-за чего цифры в сетке не совпадали
+     * с настоящим временем. Смещение берём для конкретного момента (учитывает DST).
+     */
+    private fun localHm(sec: Long): String =
+        EpgAllLogic.hhmm(sec, TimeZone.getDefault().getOffset(sec * 1000L) / 1000L)
 
     private val headerH: Int get() = (48 * scale).toInt()
     private val infoH: Int get() = (206 * scale).toInt()
@@ -182,7 +191,7 @@ class AllEpgView @JvmOverloads constructor(
         while (t <= start + span) {
             val x = timeX(t)
             c.drawLine(x, contentTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
-            c.drawText(EpgAllLogic.hhmm(t), x + 6f, contentTop - 14f, textPaint)
+            c.drawText(localHm(t), x + 6f, contentTop - 14f, textPaint)
             t += step
         }
         // Разделитель под шкалой.
@@ -257,7 +266,7 @@ class AllEpgView @JvmOverloads constructor(
                     c.drawText(TextUtils.ellipsize(b.prog.title, textPaint, clipRect.width() - 16f, TextUtils.TruncateAt.END).toString(),
                         clipRect.left + 8f, clipRect.top + 24f * scale, textPaint)
                     subPaint.textSize = 16f * scale   // как подпись в списке «Все каналы»
-                    c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
+                    c.drawText("${localHm(b.prog.s)}–${localHm(b.prog.e)}",
                         clipRect.left + 8f, clipRect.top + 46f * scale, subPaint)
                     // Прошедшая передача, доступная в архиве, — значок.
                     if (clipRect.width() > 42f) {
@@ -356,7 +365,7 @@ class AllEpgView @JvmOverloads constructor(
             textPaint.isFakeBoldText = false
 
             val dur = EpgAllLogic.minutes(p)
-            val info = "${EpgAllLogic.hhmm(p.s)}–${EpgAllLogic.hhmm(p.e)}   ·   ${dur} ${L.t("мин")}"
+            val info = "${localHm(p.s)}–${localHm(p.e)}   ·   ${dur} ${L.t("мин")}"
             textPaint.textSize = 18f * scale
             textPaint.color = accent
             c.drawText(info, pad, 112f * scale, textPaint)
