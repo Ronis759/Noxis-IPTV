@@ -33,11 +33,13 @@ class AllEpgView @JvmOverloads constructor(
     /** Тип выбранной передачи — определяет действие по OK. */
     enum class Kind { LIVE, ARCHIVE, FUTURE, OLD }
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     private val headerH: Int get() = (48 * UiScale.f).toInt()
     private val infoH: Int get() = (206 * UiScale.f).toInt()
-    private val rowH: Int get() = (74 * UiScale.f).toInt()
-    /** Колонка каналов занимает столько же, сколько панель «Все каналы» (MainActivity.panelFrac). */
-    private val colW: Int get() = (width * 0.5f).toInt()
+    /** Высота строки — не ниже строки списка «Все каналы» (dp(68): отступы, название, подпись, полоса). */
+    private val rowH: Int get() = maxOf((74 * UiScale.f).toInt(), dp(68))
+    private val colW: Int get() = (270 * UiScale.f).toInt()
 
     private var rows: List<ChannelRow> = emptyList()
     private var start: Long = 0
