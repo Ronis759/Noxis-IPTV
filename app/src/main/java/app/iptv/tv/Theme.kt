@@ -68,6 +68,7 @@ object Theme {
         const val FAVORITE = 0xFFF1C40F.toInt() // избранное — жёлтый
         const val FIND = 0xFF1ABC9C.toInt()     // поиск — бирюзовый
         const val GROUPS = 0xFF9B59B6.toInt()   // группы — фиолетовый
+        const val PIP = 0xFFEC407A.toInt()     // картинка в картинке — розовый
         const val CATEGORY = 0xFF607D8B.toInt() // пользовательские группы — серо-синий
     }
 

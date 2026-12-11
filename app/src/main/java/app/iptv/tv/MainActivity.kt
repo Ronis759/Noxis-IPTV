@@ -247,6 +247,7 @@ class MainActivity : Activity() {
     private lateinit var railFav: ImageView
     private lateinit var railFind: ImageView
     private lateinit var railGrp: ImageView
+    private lateinit var railPip: ImageView   // картинка в картинке (Android 8+)
     private val categoryRail = ArrayList<ImageView>()
     private var groupsOpen = false                             // развёрнут список групп рядом с каналами
     private var railHintText: String? = null                   // подпись выбранного значка (показывается в заголовке списка)
@@ -1141,6 +1142,9 @@ class MainActivity : Activity() {
         railFav = railBtn(R.drawable.ic_rail_favorite, L.t("Избранное"), Theme.Rail.FAVORITE) { selectGroup(G_FAV) }
         railFind = railBtn(R.drawable.ic_rail_find, L.t("Поиск каналов"), Theme.Rail.FIND) { openFind() }
         railGrp = railBtn(R.drawable.ic_rail_groups, L.t("Группы каналов"), Theme.Rail.GROUPS) { toggleGroupsOpen() }
+        // PiP есть только с Android 8 (API 26): на 5–7 значок не создаём.
+        railPip = railBtn(R.drawable.ic_rail_pip, L.t("Картинка в картинке"), Theme.Rail.PIP) { enterPip() }
+        railPip.visibility = if (android.os.Build.VERSION.SDK_INT >= 26) View.VISIBLE else View.GONE
         rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1149,6 +1153,7 @@ class MainActivity : Activity() {
             addView(railUpd); addView(railSet); addView(railArc); addView(railHist); addView(railFav); addView(railFind)
             for (b in categoryRail) addView(b)
             addView(railGrp)
+            addView(railPip)
         }
         rebuildCategoryRail()
         chTitle.setTextColor(Color.WHITE); chTitle.setPadding(0, 0, 0, dp(10))
@@ -1227,7 +1232,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railFav, railFind, railGrp) + categoryRail).any { it.isFocused }
+    private fun railFocused() = (listOf(railUpd, railSet, railArc, railHist, railFav, railFind, railGrp, railPip) + categoryRail).any { it.isFocused }
 
     private fun setRailHint(t: String?) { railHintText = t; refreshTitle() }
 
@@ -1309,6 +1314,7 @@ class MainActivity : Activity() {
         styleRail(railFind, findActive)
         categoryRail.forEachIndexed { i, v -> styleRail(v, categories.names().getOrNull(i) == grp) }
         styleRail(railGrp, groupsOpen || grp != G_FAV)
+        if (::railPip.isInitialized && railPip.visibility == View.VISIBLE) styleRail(railPip, false)
     }
 
     /** Показывает пользовательские категории отдельными кнопками сразу под «Избранное». */
@@ -6245,6 +6251,38 @@ class MainActivity : Activity() {
         if (codePollCode.get() != null) ui.postDelayed(codeTick, 0)
         player.playWhenReady = false
     }
+    /** Входит в режим «картинка в картинке» (Android 8+). Вызывается из левой полосы меню. */
+    private fun enterPip() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        if (cur == null) { toast(L.t("Сначала выберите канал")); return }
+        closePanels()
+        try {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().build())
+        } catch (e: Exception) {
+            toast(L.t("Не удалось включить картинку в картинке"))
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!::pv.isInitialized || !::hudBox.isInitialized) return
+        if (isInPictureInPictureMode) {
+            // В мини-окне — только видео: убираем OSD, панели и размытие под ними.
+            ui.removeCallbacks(hideHud); ui.removeCallbacks(showBuf)
+            hudBox.visibility = View.GONE; bufView.visibility = View.GONE
+            if (::osdPanel.isInitialized) osdPanel.visibility = View.GONE
+            if (::seekBox.isInitialized) seekBox.visibility = View.GONE
+            Glass.frostVideo = false
+        } else {
+            // Вернулись — восстанавливаем размытие и плашку канала.
+            Glass.frostVideo = Glass.on
+            if (cur != null) {
+                hudBox.visibility = View.VISIBLE
+                ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         started = true
