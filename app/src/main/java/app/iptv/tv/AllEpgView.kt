@@ -35,11 +35,18 @@ class AllEpgView @JvmOverloads constructor(
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private val headerH: Int get() = (48 * UiScale.f).toInt()
-    private val infoH: Int get() = (206 * UiScale.f).toInt()
+    /**
+     * Масштаб сетки: настройка размера шрифта × плотность экрана.
+     * Список каналов задаёт размеры в sp/dp (система сама умножает на плотность), поэтому без
+     * плотности сетка на ТВ с density 2 получалась вдвое мельче списка «Все каналы».
+     */
+    private val scale: Float get() = UiScale.f * resources.displayMetrics.density
+
+    private val headerH: Int get() = (48 * scale).toInt()
+    private val infoH: Int get() = (206 * scale).toInt()
     /** Высота строки — не ниже строки списка «Все каналы» (dp(68): отступы, название, подпись, полоса). */
-    private val rowH: Int get() = maxOf((74 * UiScale.f).toInt(), dp(68))
-    private val colW: Int get() = (270 * UiScale.f).toInt()
+    private val rowH: Int get() = maxOf((74 * scale).toInt(), dp(68))
+    private val colW: Int get() = (270 * scale).toInt()
 
     private var rows: List<ChannelRow> = emptyList()
     private var start: Long = 0
@@ -169,7 +176,7 @@ class AllEpgView @JvmOverloads constructor(
         // Шкала времени: каждые 30 минут. Рисуем ДО клипа, иначе шапка обрезается.
         val step = EpgAllLogic.STEP
         val first = ((start + step - 1) / step) * step
-        textPaint.textSize = 20f * UiScale.f
+        textPaint.textSize = 20f * scale
         textPaint.color = Theme.gray
         var t = first
         while (t <= start + span) {
@@ -203,14 +210,14 @@ class AllEpgView @JvmOverloads constructor(
                 linePaint.apply { color = adjustAlpha(Theme.gray, 0.20f); strokeWidth = 1f })
 
             // Колонка канала: логотип с сохранением пропорций в области 64×44 dp.
-            textPaint.textSize = 20f * UiScale.f
+            textPaint.textSize = 20f * scale
             textPaint.color = if (i == selectedRow) Theme.accent else Color.WHITE
             textPaint.isFakeBoldText = i == selectedRow
             val logo = row.logo ?: logoOf(row.channel.logo)
             if (logo != null) {
-                drawLogo(c, logo, 8f, top + (rowH - 44 * UiScale.f) / 2, 64 * UiScale.f, 44 * UiScale.f)
+                drawLogo(c, logo, 8f, top + (rowH - 44 * scale) / 2, 64 * scale, 44 * scale)
             }
-            val nameX = (8 + 64 + 10) * UiScale.f
+            val nameX = (8 + 64 + 10) * scale
             val title = (if (row.favorite) "★ " else "") + row.channel.name
             val maxW = (colW - nameX - 8f).toInt()
             c.drawText(TextUtils.ellipsize(title, textPaint, maxW.toFloat(), TextUtils.TruncateAt.END).toString(),
@@ -221,7 +228,7 @@ class AllEpgView @JvmOverloads constructor(
             val blocks = EpgAllLogic.blocks(row.programs, start, span)
             if (blocks.isEmpty()) {
                 textPaint.color = Theme.gray
-                textPaint.textSize = 18f * UiScale.f
+                textPaint.textSize = 18f * scale
                 c.drawText(L.t("Нет EPG телепрограммы"), colW + 12f, top + rowH / 2f + 6f, textPaint)
             } else {
                 for (b in blocks) {
@@ -241,28 +248,28 @@ class AllEpgView @JvmOverloads constructor(
                     c.save()
                     c.clipRect(clipRect)
                     textPaint.color = Color.WHITE
-                    textPaint.textSize = 20f * UiScale.f   // как название канала в списке «Все каналы»
+                    textPaint.textSize = 20f * scale   // как название канала в списке «Все каналы»
                     c.drawText(TextUtils.ellipsize(b.prog.title, textPaint, clipRect.width() - 16f, TextUtils.TruncateAt.END).toString(),
-                        clipRect.left + 8f, clipRect.top + 24f * UiScale.f, textPaint)
-                    subPaint.textSize = 16f * UiScale.f   // как подпись в списке «Все каналы»
+                        clipRect.left + 8f, clipRect.top + 24f * scale, textPaint)
+                    subPaint.textSize = 16f * scale   // как подпись в списке «Все каналы»
                     c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
-                        clipRect.left + 8f, clipRect.top + 46f * UiScale.f, subPaint)
+                        clipRect.left + 8f, clipRect.top + 46f * scale, subPaint)
                     // Архивная передача — белая полоса 50% на правом краю плашки (шириной 20 dp).
                     if (b.prog.e <= n && !live && archiveMark(b.prog)) {
-                        val stripW = 20f * UiScale.f
+                        val stripW = 20f * scale
                         c.drawRect(clipRect.right - stripW, clipRect.top, clipRect.right, clipRect.bottom,
                             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (0x80 shl 24) or 0xFFFFFF })
                     }
                     // Прошедшая передача, доступная в архиве, — значок.
                     if (clipRect.width() > 42f) {
-                        val s = (22 * UiScale.f).toInt()
+                        val s = (22 * scale).toInt()
                         val l = (clipRect.right - s - 8f).toInt()
                         val tp = (clipRect.top + 6f).toInt()
                         when {
                             b.prog.s > n && reminderMark(row.channel, b.prog) -> {
                                 // Будущая передача с напоминанием — будильник.
                                 textPaint.color = Theme.accent
-                                textPaint.textSize = 20f * UiScale.f
+                                textPaint.textSize = 20f * scale
                                 c.drawText("⏰", l.toFloat(), tp + s.toFloat(), textPaint)
                             }
                             b.prog.e <= n && !live && archiveMark(b.prog) -> markIcon?.let {
@@ -281,7 +288,7 @@ class AllEpgView @JvmOverloads constructor(
         if (now in start..start + span) {
             val x = timeX(now)
             val topY = contentTop.toFloat()
-            val halfW = 10f * UiScale.f
+            val halfW = 10f * scale
             val nowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
             nowPaint.color = (0x80 shl 24) or 0xFFFFFF   // белый, 50% прозрачности
             c.drawRect(x - halfW, topY, x + halfW, height.toFloat(), nowPaint)
@@ -297,7 +304,7 @@ class AllEpgView @JvmOverloads constructor(
     private fun drawInfo(c: Canvas, h: Int) {
         val row = rows.getOrNull(selectedRow)
         val p = selectedProg
-        val pad = 24f * UiScale.f
+        val pad = 24f * scale
         val accent = Theme.accent
         c.drawRect(0f, 0f, width.toFloat(), h.toFloat(), paint.apply { color = adjustAlpha(Theme.deep, 0.96f) })
         c.drawLine(0f, h.toFloat(), width.toFloat(), h.toFloat(), linePaint.apply { color = adjustAlpha(accent, 0.5f); strokeWidth = 2f })
@@ -308,7 +315,7 @@ class AllEpgView @JvmOverloads constructor(
 
         // Разделитель между колонками.
         if (rightW > 0) {
-            c.drawLine(leftW.toFloat(), 18f * UiScale.f, leftW.toFloat(), h - 18f * UiScale.f,
+            c.drawLine(leftW.toFloat(), 18f * scale, leftW.toFloat(), h - 18f * scale,
                 linePaint.apply { color = adjustAlpha(Theme.gray, 0.25f); strokeWidth = 1f })
         }
 
@@ -320,58 +327,58 @@ class AllEpgView @JvmOverloads constructor(
         }
 
         // Левая колонка: логотип канала + название.
-        val logoBox = 56 * UiScale.f
-        val logoTop = 10f * UiScale.f
+        val logoBox = 56 * scale
+        val logoTop = 10f * scale
         var textX = pad
         val logo = row?.let { it.logo ?: logoOf(it.channel.logo) }
         if (logo != null) {
             drawLogo(c, logo, pad, logoTop, logoBox, logoBox)
-            textX = pad + logoBox + 10f * UiScale.f
+            textX = pad + logoBox + 10f * scale
         }
         textPaint.color = accent
-        textPaint.textSize = 24f * UiScale.f
+        textPaint.textSize = 24f * scale
         textPaint.isFakeBoldText = true
         val chanTitle = if (row == null) "" else (if (row.favorite) "★ " else "") + row.channel.name
         val nameW = (leftW - textX - pad * 0.5f).coerceAtLeast(0f)
         c.drawText(TextUtils.ellipsize(chanTitle, textPaint, nameW, TextUtils.TruncateAt.END).toString(),
-            textX, 36f * UiScale.f, textPaint)
+            textX, 36f * scale, textPaint)
         textPaint.isFakeBoldText = false
 
         if (p == null) {
-            textPaint.textSize = 20f * UiScale.f
+            textPaint.textSize = 20f * scale
             textPaint.color = Theme.gray
-            c.drawText(L.t("Выберите передачу"), pad, 80f * UiScale.f, textPaint)
+            c.drawText(L.t("Выберите передачу"), pad, 80f * scale, textPaint)
         } else {
-            textPaint.textSize = 28f * UiScale.f
+            textPaint.textSize = 28f * scale
             textPaint.color = Color.WHITE
             textPaint.isFakeBoldText = true
             c.drawText(TextUtils.ellipsize(p.title, textPaint, (leftW - 2 * pad).toFloat(), TextUtils.TruncateAt.END).toString(),
-                pad, 80f * UiScale.f, textPaint)
+                pad, 80f * scale, textPaint)
             textPaint.isFakeBoldText = false
 
             val dur = EpgAllLogic.minutes(p)
             val info = "${EpgAllLogic.hhmm(p.s)}–${EpgAllLogic.hhmm(p.e)}   ·   ${dur} ${L.t("мин")}"
-            textPaint.textSize = 18f * UiScale.f
+            textPaint.textSize = 18f * scale
             textPaint.color = accent
-            c.drawText(info, pad, 112f * UiScale.f, textPaint)
+            c.drawText(info, pad, 112f * scale, textPaint)
 
-            var kindY = 140f * UiScale.f
+            var kindY = 140f * scale
             if (kindText.isNotEmpty()) {
-                textPaint.textSize = 16f * UiScale.f
+                textPaint.textSize = 16f * scale
                 textPaint.color = Theme.gray
                 c.drawText(kindText, pad, kindY, textPaint)
-                kindY += 26f * UiScale.f
+                kindY += 26f * scale
             }
 
             val n = System.currentTimeMillis() / 1000
             if (p.s <= n && n < p.e) {
-                val barTop = kindY + 6f * UiScale.f
+                val barTop = kindY + 6f * scale
                 val barW = leftW - 2 * pad
                 paint.color = adjustAlpha(Theme.gray, 0.35f)
-                c.drawRoundRect(RectF(pad, barTop, pad + barW, barTop + 6f * UiScale.f), 3f, 3f, paint)
+                c.drawRoundRect(RectF(pad, barTop, pad + barW, barTop + 6f * scale), 3f, 3f, paint)
                 val frac = ((n - p.s).toFloat() / (p.e - p.s).toFloat()).coerceIn(0f, 1f)
                 paint.color = accent
-                c.drawRoundRect(RectF(pad, barTop, pad + barW * frac, barTop + 6f * UiScale.f), 3f, 3f, paint)
+                c.drawRoundRect(RectF(pad, barTop, pad + barW * frac, barTop + 6f * scale), 3f, 3f, paint)
             }
         }
 
@@ -389,22 +396,22 @@ class AllEpgView @JvmOverloads constructor(
 
     /** Полное название (жирным) + описание крупнее; если не влезает — Description прокручивается. */
     private fun drawInfoRight(c: Canvas, p: Prog?, rightX: Int, rightW: Int, h: Int) {
-        val top = 36f * UiScale.f
+        val top = 36f * scale
         if (p == null) {
-            textPaint.textSize = 20f * UiScale.f
+            textPaint.textSize = 20f * scale
             textPaint.color = Theme.gray
             c.drawText(L.t("Выберите передачу"), rightX.toFloat(), top, textPaint)
             return
         }
 
-        val titleLineH = 28f * UiScale.f
-        val descLineH = 26f * UiScale.f
+        val titleLineH = 28f * scale
+        val descLineH = 26f * scale
 
         // Полное название — жирным, переносится по словам; приоритет по высоте.
-        textPaint.textSize = 24f * UiScale.f
+        textPaint.textSize = 24f * scale
         textPaint.color = Color.WHITE
         textPaint.isFakeBoldText = true
-        val titleLines = wrap(textPaint, p.title, rightW, (h - top - 14f * UiScale.f).toInt())
+        val titleLines = wrap(textPaint, p.title, rightW, (h - top - 14f * scale).toInt())
         var y = top
         for (line in titleLines) {
             c.drawText(line, rightX.toFloat(), y, textPaint)
@@ -413,17 +420,17 @@ class AllEpgView @JvmOverloads constructor(
         textPaint.isFakeBoldText = false
 
         if (p.description.isEmpty()) {
-            textPaint.textSize = 20f * UiScale.f
+            textPaint.textSize = 20f * scale
             textPaint.color = Theme.gray
-            c.drawText(L.t("Нет описания"), rightX.toFloat(), y + 4f * UiScale.f, textPaint)
+            c.drawText(L.t("Нет описания"), rightX.toFloat(), y + 4f * scale, textPaint)
             return
         }
-        y += 8f * UiScale.f
+        y += 8f * scale
 
         // Описание — крупнее, обрезается по высоте панели и прокручивается.
-        textPaint.textSize = 20f * UiScale.f
+        textPaint.textSize = 20f * scale
         textPaint.color = Color.WHITE
-        val leftH = (h - y - 10f * UiScale.f).toInt().coerceAtLeast(0)
+        val leftH = (h - y - 10f * scale).toInt().coerceAtLeast(0)
         val visible = (leftH / descLineH).toInt().coerceAtLeast(1)
         val lines = descLines(p.description, rightW)
         descTotal = lines.size
@@ -432,7 +439,7 @@ class AllEpgView @JvmOverloads constructor(
         val from = descScroll.coerceIn(0, maxOf(0, lines.size - visible))
 
         c.save()
-        c.clipRect(rightX.toFloat(), y - 20f * UiScale.f, (rightX + rightW).toFloat(), h.toFloat())
+        c.clipRect(rightX.toFloat(), y - 20f * scale, (rightX + rightW).toFloat(), h.toFloat())
         for (i in from until minOf(lines.size, from + visible)) {
             c.drawText(lines[i], rightX.toFloat(), y, textPaint)
             y += descLineH
@@ -446,7 +453,7 @@ class AllEpgView @JvmOverloads constructor(
     /** Переносит текст по словам; обрезает, если строк больше [maxLinesPx]. */
     private fun wrap(p: Paint, text: String, maxW: Int, maxLinesPx: Int): List<String> {
         val out = ArrayList<String>()
-        val lineH = 28f * UiScale.f
+        val lineH = 28f * scale
         val maxLines = if (maxLinesPx == Int.MAX_VALUE) Int.MAX_VALUE else maxOf(1, (maxLinesPx / lineH).toInt())
         for (paragraph in text.split('\n')) {
             var line = ""
