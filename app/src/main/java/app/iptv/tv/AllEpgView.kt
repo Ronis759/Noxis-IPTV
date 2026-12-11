@@ -157,10 +157,7 @@ class AllEpgView @JvmOverloads constructor(
         c.drawRect(0f, headerTop.toFloat(), width.toFloat(), contentTop.toFloat(),
             paint.apply { color = adjustAlpha(Theme.deep, 0.98f) })
 
-        c.save()
-        c.clipRect(0f, contentTop.toFloat(), width.toFloat(), height.toFloat())
-
-        // Шкала времени: каждые 30 минут (рисуется в закреплённой шапке).
+        // Шкала времени: каждые 30 минут. Рисуем ДО клипа, иначе шапка обрезается.
         val step = EpgAllLogic.STEP
         val first = ((start + step - 1) / step) * step
         textPaint.textSize = 20f * UiScale.f
@@ -168,10 +165,17 @@ class AllEpgView @JvmOverloads constructor(
         var t = first
         while (t <= start + span) {
             val x = timeX(t)
-            c.drawLine(x, headerTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
-            c.drawText(EpgAllLogic.hhmm(t), x + 6f, contentTop - 16f, textPaint)
+            c.drawLine(x, contentTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
+            c.drawText(EpgAllLogic.hhmm(t), x + 6f, contentTop - 14f, textPaint)
             t += step
         }
+        // Разделитель под шкалой.
+        c.drawLine(0f, contentTop.toFloat(), width.toFloat(), contentTop.toFloat(),
+            linePaint.apply { color = adjustAlpha(Theme.gray, 0.35f); strokeWidth = 1f })
+
+        // Далее клип — только для строк и плашек, чтобы они не заезжали под шапку.
+        c.save()
+        c.clipRect(0f, contentTop.toFloat(), width.toFloat(), height.toFloat())
 
         // Строки каналов.
         val top0 = gridTop
