@@ -388,6 +388,7 @@ class MainActivity : Activity() {
     private var epgAllSpan = EpgAllLogic.DEFAULT_SPAN
     private var epgAllRow = 0
     private var epgAllProg: Prog? = null
+    private var epgAllKind = AllEpgView.Kind.LIVE
     private val epgAllOpen: Boolean get() = epgAll?.visibility == View.VISIBLE
     private lateinit var btStart: Button
     private lateinit var btOpenMode: Button   // что показывать при открытии списка: каналы или группы
@@ -3214,16 +3215,53 @@ class MainActivity : Activity() {
         return if (inGroup.isEmpty()) base else inGroup
     }
 
+    /** Доступен ли архив для передачи [p] канала [c] (глубина архива по умолчанию — 7 дней). */
+    private fun epgArchiveAvailable(c: Channel, p: Prog): Boolean {
+        val n = now()
+        if (p.e > n) return false
+        if (p.s < n - 8 * 86400L) return false   // запас: 8 дней, даже если канал без deep archive
+        return Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
+    }
+
     /** Перерисовывает сетку по текущим [epgAllRows]/[epgAllStart]. */
     private fun renderEpgAll() {
         val v = epgAll ?: return
         if (epgAllRows.isEmpty()) return
         if (epgAllRow !in epgAllRows.indices) epgAllRow = 0
+        ensureEpgSelection()
         val rows = epgAllRows.map { c ->
             val list = epg[ c.eid ] ?: emptyList()
             AllEpgView.ChannelRow(c, list, favorite = isFav(c))
         }
-        v.setData(rows, epgAllStart, epgAllSpan, epgAllRow, epgAllProg)
+        v.setData(rows, epgAllStart, epgAllSpan, epgAllRow, epgAllProg, epgAllKind,
+            archiveMark = { p -> epgArchiveAvailable(epgAllRows[epgAllRow], p) })
+    }
+
+    /** Выбрана передача или нет — обновляем тип и держим её в окне. */
+    private fun ensureEpgSelection() {
+        val c = epgAllRows.getOrNull(epgAllRow) ?: return
+        val l = epg[c.eid] ?: emptyList()
+        if (l.isEmpty()) { epgAllProg = null; epgAllKind = AllEpgView.Kind.LIVE; return }
+        // Если выбранной передачи нет в списке — берём текущую.
+        if (epgAllProg == null || EpgAllLogic.indexOf(l, epgAllProg) < 0) {
+            epgAllProg = l.getOrNull(EpgAllLogic.currentIndex(l, now()))
+        }
+        val p = epgAllProg ?: return
+        val n = now()
+        epgAllKind = when {
+            p.s <= n && n < p.e -> AllEpgView.Kind.LIVE
+            p.e <= n -> if (epgArchiveAvailable(c, p)) AllEpgView.Kind.ARCHIVE else AllEpgView.Kind.OLD
+            else -> AllEpgView.Kind.FUTURE
+        }
+        val min = ((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
+        epgAllStart = EpgAllLogic.reveal(p, epgAllStart, epgAllSpan, maxOf(0L, min))
+    }
+
+    /** Ставит фокус на текущую передачу канала [c]. */
+    private fun focusEpgCurrent(c: Channel) {
+        val l = epg[c.eid] ?: emptyList()
+        epgAllProg = l.getOrNull(EpgAllLogic.currentIndex(l, now()))
+        epgAllKind = AllEpgView.Kind.LIVE
     }
 
     /** Открыть сетку телепрограммы: каналы текущей группы, окно вокруг текущего времени. */
@@ -3233,18 +3271,22 @@ class MainActivity : Activity() {
             epgAll = AllEpgView(this).apply {
                 visibility = View.GONE
                 alpha = 0f
-                onRowClick = { row, p -> epgAllRow = row; epgAllProg = p; epgAllMenu() }
+                onRowClick = { row, p ->
+                    epgAllRow = row
+                    epgAllProg = p
+                    epgAll?.scrollByRows(0)
+                    ensureEpgSelection()
+                    epgAllMenu()
+                }
             }
             root.addView(epgAll, FrameLayout.LayoutParams(-1, -1))
         }
         epgAllRows = epgAllChannels()
         if (epgAllRows.isEmpty()) { toast(L.t("Нет каналов для показа")); return }
         epgAllRow = epgAllRows.indexOfFirst { it === cur }.takeIf { it >= 0 } ?: 0
-        epgAllStart = EpgAllLogic.scroll(0, 1, epgAllSpan, 0) // с начала текущего получаса
         val n = now()
-        epgAllStart = ((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - EpgAllLogic.STEP
-        if (epgAllStart < 0) epgAllStart = 0
-        epgAllProg = null
+        epgAllStart = (((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - EpgAllLogic.STEP).coerceAtLeast(0)
+        focusEpgCurrent(epgAllRows[epgAllRow])
         renderEpgAll()
         epgAll?.visibility = View.VISIBLE
         SpringAnim.appear(epgAll!!, SpringAnim.CENTER)
@@ -3256,60 +3298,69 @@ class MainActivity : Activity() {
         refreshRail()
     }
 
-    /** Выбранная передача в сетке: текущая в строке или ближайшая к началу окна. */
-    private fun selectedEpgProg(): Prog? {
-        val c = epgAllRows.getOrNull(epgAllRow) ?: return null
-        val l = epg[c.eid] ?: return null
-        val p = epgAllProg
-        if (p != null && l.any { it.s == p.s && it.e == p.e }) return p
-        return l.getOrNull(EpgAllLogic.currentIndex(l, epgAllStart + epgAllSpan / 3))
-    }
-
-    /** OK в сетке — меню действий с передачей. */
+    /** OK в сетке: действие зависит от типа выбранной передачи. */
     private fun epgAllMenu() {
         val c = epgAllRows.getOrNull(epgAllRow) ?: return
-        val p = selectedEpgProg()
+        val p = epgAllProg
         if (p == null) { toast(L.t("Для этого канала нет программы передач")); return }
-        val n = now()
-        val canArchive = p.e <= n && Iptv.arcCandidates(c, p.s, p.e, ctype).isNotEmpty()
-        val items = ArrayList<String>()
-        if (p.s <= n && p.e > n) items.add(L.t("Смотреть канал"))
-        if (canArchive) items.add(L.t("Архив передачи"))
-        if (p.s > n) items.add(if (hasReminder(c, p)) L.t("Снять напоминание") else L.t("Напомнить"))
-        items.add(L.t("Описание передачи"))
-        showChoice(L.f("{0} · {1}", c.name, p.title), items, 0) { w ->
-            val item = items[w]
-            when {
-                item == L.t("Смотреть канал") -> { setZap(); playChan(c); closeEpgAll() }
-                item == L.t("Архив передачи") -> { setZap(); playChan(c); closeEpgAll(); playArch(p) }
-                item == L.t("Напомнить") || item == L.t("Снять напоминание") -> { toggleReminder(c, p); renderEpgAll() }
-                else -> {
-                    val text = buildString {
-                        append(EpgAllLogic.hhmm(p.s)).append("–").append(EpgAllLogic.hhmm(p.e))
-                        if (p.description.isNotEmpty()) append("\n\n").append(p.description)
-                    }
-                    android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
-                        .setTitle(p.title)
-                        .setMessage(text)
-                        .setPositiveButton(L.t("OK"), null)
-                        .show()
-                }
-            }
+        when (epgAllKind) {
+            AllEpgView.Kind.LIVE -> { setZap(); playChan(c); closeEpgAll() }
+            AllEpgView.Kind.ARCHIVE -> { setZap(); playChan(c); closeEpgAll(); playArch(p) }
+            AllEpgView.Kind.FUTURE -> futureProgDialog(c, p)
+            AllEpgView.Kind.OLD -> showProgDescription(p)
         }
     }
 
-    /** Прокрутка сетки: [dr] — направление по времени, [rowDelta] — по каналам. */
+    /** Будущая передача — диалог с напоминанием. */
+    private fun futureProgDialog(c: Channel, p: Prog) {
+        val text = buildString {
+            append(hm(p.s)).append("–").append(hm(p.e))
+            append("\n").append(L.f("{0} мин", EpgAllLogic.minutes(p)))
+            if (p.description.isNotEmpty()) append("\n\n").append(p.description)
+        }
+        val remindLabel = if (hasReminder(c, p)) L.t("Снять напоминание") else L.t("Напомнить")
+        val items = arrayOf(remindLabel, L.t("Закрыть"))
+        android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
+            .setTitle(p.title)
+            .setMessage(text)
+            .setSingleChoiceItems(items, 0) { d, w ->
+                d.dismiss()
+                if (w == 0) { toggleReminder(c, p); renderEpgAll() }
+            }
+            .setNegativeButton(L.t("Закрыть"), null)
+            .show()
+    }
+
+    /** Прошедшая передача без архива — только описание. */
+    private fun showProgDescription(p: Prog) {
+        val text = buildString {
+            append(hm(p.s)).append("–").append(hm(p.e))
+            if (p.description.isNotEmpty()) append("\n\n").append(p.description)
+        }
+        android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
+            .setTitle(p.title)
+            .setMessage(text)
+            .setPositiveButton(L.t("OK"), null)
+            .show()
+    }
+
+    /** Перемещение фокуса в сетке: ↑/↓ — каналы, ←/→ — передачи этого канала. */
     private fun moveEpgAll(dr: Int, rowDelta: Int) {
         if (rowDelta != 0) {
             epgAllRow = (epgAllRow + rowDelta).coerceIn(0, epgAllRows.size - 1)
-            epgAllProg = null
-        }
-        if (dr != 0) {
-            val min = ((now() / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
-            epgAllStart = EpgAllLogic.scroll(epgAllStart, dr, epgAllSpan, maxOf(0L, min))
-            epgAllProg = null
+            focusEpgCurrent(epgAllRows[epgAllRow])
+        } else if (dr != 0) {
+            val c = epgAllRows[epgAllRow]
+            val l = epg[c.eid] ?: emptyList()
+            epgAllProg = EpgAllLogic.neighbor(l, epgAllProg, dr, now())
+            epgAllProg?.let {
+                val min = ((now() / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
+                epgAllStart = EpgAllLogic.reveal(it, epgAllStart, epgAllSpan, maxOf(0L, min))
+            }
         }
         renderEpgAll()
+        // Прокрутка строки следует за фокусом только при движении по каналам.
+        if (rowDelta != 0) epgAll?.scrollByRows(0)
     }
 
     /* ---------- воспроизведение ---------- */
@@ -5927,14 +5978,33 @@ class MainActivity : Activity() {
         showNextReminder()
     }
 
-    /** Показывает окно с ближайшим наступившим напоминанием; следующие — после закрытия текущего. */
+    private var remCountdown: Runnable? = null
+
+    private fun cancelRemCountdown() {
+        remCountdown?.let { ui.removeCallbacks(it) }
+        remCountdown = null
+    }
+
+    /** Переключает на канал, о котором напомнили: закрывает панели и сетку, включает эфир. */
+    private fun switchByReminder(ch: Channel, r: Reminders.Item) {
+        closeEpgAll()
+        closePanels()
+        if (ch !== cur) { setZap(); playChan(ch) }
+        toast("⏰ " + L.f("Переключаю на канал: {0}", ch.name))
+    }
+
+    /**
+     * Показывает ближайшее напоминание с обратным отсчётом 10 секунд.
+     * Если не нажать «Отмена» — приложение само переключается на канал.
+     * Следующие напоминания — после закрытия текущего окна.
+     */
     private fun showNextReminder() {
         if (remDialogShowing || remQueue.isEmpty()) return
-        // Экран закрыт/пересоздан:.show() даст BadTokenException, а напоминание уже исчезло бы из настроек.
+        // Экран закрыт/пересоздан: .show() даст BadTokenException, а напоминание уже исчезло бы из настроек.
         if (isFinishing || isDestroyed) return
         val r = remQueue.removeFirst()
         if (r.e <= now()) { ui.post { showNextReminder() }; return }
-        // напоминание показываем один раз: из настроек убираем
+        // Напоминание показываем один раз: из настроек убираем.
         reminders = Reminders.remove(reminders, r.okey, r.s)
         saveReminders()
         remDialogShowing = true
@@ -5942,27 +6012,47 @@ class MainActivity : Activity() {
         val name = ch?.name ?: r.name
         val msg = L.f("Сейчас начинается: {0}", r.title) + "\n" +
             hm(r.s) + "–" + hm(r.e) + (if (name.isNotEmpty()) "\n" + name else "")
+        var left = 10
         val b = android.app.AlertDialog.Builder(this, R.style.GlassDialog)
             .setTitle("⏰ " + L.t("Напоминание"))
-            .setMessage(msg)
-        if (ch != null) b.setPositiveButton(L.t("Перейти на канал")) { _, _ ->
-            if (ch !== cur) { setZap(); playChan(ch) }
-            closePanels()
+            .setMessage(msg + "\n\n" + L.f("Переключение через {0} с…", left))
+        if (ch != null) b.setPositiveButton(L.t("Переключить сейчас")) { _, _ ->
+            cancelRemCountdown(); switchByReminder(ch, r)
         }
-        b.setNegativeButton(L.t("Закрыть"), null)
+        b.setNegativeButton(L.t("Отмена"), null)
         val d = b.create()
         d.setOnDismissListener {
+            cancelRemCountdown()
             remDialogShowing = false
             ui.post { showNextReminder() }
         }
+        // Обратный отсчёт обновляет текст окна; по окончании переключаем канал.
+        val tick = object : Runnable {
+            override fun run() {
+                if (!d.isShowing) return
+                left--
+                if (left <= 0) {
+                    cancelRemCountdown()
+                    if (ch != null) switchByReminder(ch, r)
+                    d.dismiss()
+                    return
+                }
+                (d.findViewById(android.R.id.message) as? android.widget.TextView)?.text =
+                    msg + "\n\n" + L.f("Переключение через {0} с…", left)
+                ui.postDelayed(this, 1000L)
+            }
+        }
+        remCountdown = tick
         if (isFinishing || isDestroyed) {
             // Вернуть напоминание, чтобы оно не потерялось.
             reminders = Reminders.toggle(reminders, Reminders.Item(r.okey, r.s, r.e, r.name, r.title))
             saveReminders()
             remQueue.addFirst(r)
+            cancelRemCountdown()
             remDialogShowing = false
             return
         }
+        ui.postDelayed(tick, 1000L)
         d.show()
     }
 

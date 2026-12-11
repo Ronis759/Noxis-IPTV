@@ -16,6 +16,7 @@ import kotlin.math.min
 
 /**
  * Сетка телепрограммы: слева каналы, сверху время, справа блоки передач.
+ * Сверху — панель с подробным описанием выбранной передачи.
  * Данные задаются через [setData]; выбор и прокрутку ведёт MainActivity.
  */
 class AllEpgView @JvmOverloads constructor(
@@ -29,16 +30,26 @@ class AllEpgView @JvmOverloads constructor(
         val favorite: Boolean = false
     )
 
-    private val headerH: Int get() = (56 * UiScale.f).toInt()
-    private val rowH: Int get() = (86 * UiScale.f).toInt()
-    private val colW: Int get() = (250 * UiScale.f).toInt()
+    /** Тип выбранной передачи — определяет действие по OK. */
+    enum class Kind { LIVE, ARCHIVE, FUTURE, OLD }
+
+    private val headerH: Int get() = (48 * UiScale.f).toInt()
+    private val infoH: Int get() = (206 * UiScale.f).toInt()
+    private val rowH: Int get() = (74 * UiScale.f).toInt()
+    private val colW: Int get() = (270 * UiScale.f).toInt()
 
     private var rows: List<ChannelRow> = emptyList()
     private var start: Long = 0
     private var span: Long = EpgAllLogic.DEFAULT_SPAN
     private var selectedRow = 0
     private var selectedProg: Prog? = null
+    private var selectedKind = Kind.LIVE
+    private var archiveMark: (Prog) -> Boolean = { false }
+    private var scrollY = 0
     private val logoCache = HashMap<String, Drawable>()
+    private val markIcon: Drawable? by lazy {
+        runCatching { resources.getDrawable(R.drawable.ic_rail_archive, null) }.getOrNull()
+    }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -64,13 +75,38 @@ class AllEpgView @JvmOverloads constructor(
         return null
     }
 
-    fun setData(list: List<ChannelRow>, start: Long, span: Long, selectedRow: Int, selectedProg: Prog?) {
+    fun setData(
+        list: List<ChannelRow>, start: Long, span: Long, selectedRow: Int,
+        selectedProg: Prog?, kind: Kind = Kind.LIVE,
+        archiveMark: (Prog) -> Boolean = { false }
+    ) {
         this.rows = list
         this.start = start
         this.span = span
         this.selectedRow = selectedRow.coerceIn(0, maxOf(0, list.size - 1))
         this.selectedProg = selectedProg
+        this.selectedKind = kind
+        this.archiveMark = archiveMark
+        keepSelectionVisible()
         invalidate()
+    }
+
+    fun scrollByRows(delta: Int) {
+        scrollY = (scrollY + delta * rowH).coerceIn(0, maxOf(0, rows.size * rowH + headerH - height))
+        invalidate()
+    }
+
+    /** Сдвигаем прокрутку так, чтобы выбранная строка была видна под панелью описания. */
+    private fun keepSelectionVisible() {
+        if (height <= 0) return
+        val rowTop = headerH + selectedRow * rowH
+        val rowBottom = rowTop + rowH
+        val viewTop = infoH + scrollY
+        val viewBottom = height
+        if (rowTop < viewTop) scrollY = (rowTop - infoH).coerceAtLeast(0)
+        else if (rowBottom > viewBottom) scrollY = rowBottom - height
+        val max = maxOf(0, rows.size * rowH + headerH - height)
+        scrollY = scrollY.coerceIn(0, max)
     }
 
     private fun timeX(t: Long): Float {
@@ -88,6 +124,13 @@ class AllEpgView @JvmOverloads constructor(
         boxPaint.color = adjustAlpha(accent, 0.30f)
         boxStroke.color = adjustAlpha(accent, 0.65f)
 
+        // Панель описания выбранной передачи (сверху, как на скриншоте).
+        drawInfo(c, infoH)
+
+        val gridTop = infoH - scrollY
+        c.save()
+        c.clipRect(0f, maxOf(infoH, gridTop).toFloat(), width.toFloat(), height.toFloat())
+
         // Шкала времени: каждые 30 минут.
         val step = EpgAllLogic.STEP
         val first = ((start + step - 1) / step) * step
@@ -96,19 +139,19 @@ class AllEpgView @JvmOverloads constructor(
         var t = first
         while (t <= start + span) {
             val x = timeX(t)
-            c.drawLine(x, headerH - 8f, x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
-            c.drawText(EpgAllLogic.hhmm(t), x + 6f, headerH - 16f, textPaint)
+            c.drawLine(x, gridTop.toFloat(), x, height.toFloat(), linePaint.apply { color = adjustAlpha(Theme.gray, 0.22f); strokeWidth = 1f })
+            c.drawText(EpgAllLogic.hhmm(t), x + 6f, gridTop + headerH - 16f, textPaint)
             t += step
         }
 
         // Строки каналов.
-        val top0 = headerH
+        val top0 = gridTop + headerH
         for (i in rows.indices) {
             val row = rows[i]
             val top = top0 + i * rowH
             if (top > height) break
             val bottom = min(top + rowH, height)
-            if (bottom <= top0) continue
+            if (bottom <= maxOf(infoH, gridTop)) continue
 
             if (i == selectedRow) {
                 c.drawRect(0f, top.toFloat(), width.toFloat(), bottom.toFloat(),
@@ -117,18 +160,27 @@ class AllEpgView @JvmOverloads constructor(
             c.drawLine(0f, bottom.toFloat(), width.toFloat(), bottom.toFloat(),
                 linePaint.apply { color = adjustAlpha(Theme.gray, 0.20f); strokeWidth = 1f })
 
-            // Колонка канала.
+            // Колонка канала: логотип с сохранением пропорций в области 64×44 dp.
             textPaint.textSize = 20f * UiScale.f
             textPaint.color = if (i == selectedRow) Theme.accent else Color.WHITE
             textPaint.isFakeBoldText = i == selectedRow
             val logo = row.logo ?: logoOf(row.channel.logo)
             if (logo != null) {
-                logo.setBounds(8, top + (rowH - 44) / 2, 8 + 44, top + (rowH - 44) / 2 + 44)
+                val boxW = 64 * UiScale.f
+                val boxH = 44 * UiScale.f
+                val iw = logo.intrinsicWidth
+                val ih = logo.intrinsicHeight
+                val scale = if (iw > 0 && ih > 0) min(boxW / iw, boxH / ih) else 1f
+                val w = (iw * scale).toInt().coerceAtLeast(1)
+                val h = (ih * scale).toInt().coerceAtLeast(1)
+                val left = 8f
+                val topLogo = top + (rowH - boxH) / 2 + (boxH - h) / 2
+                logo.setBounds(left.toInt(), topLogo.toInt(), left.toInt() + w, topLogo.toInt() + h)
                 logo.draw(c)
             }
-            val nameX = (8 + 44 + 10).toFloat()
+            val nameX = (8 + 64 + 10) * UiScale.f
             val title = (if (row.favorite) "★ " else "") + row.channel.name
-            val maxW = (colW - nameX - 8).toInt()
+            val maxW = (colW - nameX - 8f).toInt()
             c.drawText(TextUtils.ellipsize(title, textPaint, maxW.toFloat(), TextUtils.TruncateAt.END).toString(),
                 nameX, (top + rowH / 2f + 7f), textPaint)
             textPaint.isFakeBoldText = false
@@ -145,12 +197,13 @@ class AllEpgView @JvmOverloads constructor(
                     val x2 = timeX(b.to)
                     clipRect.set(x1 + 3f, (top + 6).toFloat(), x2 - 3f, (bottom - 6).toFloat())
                     if (clipRect.width() < 8f) continue
-                    val live = b.prog.s <= System.currentTimeMillis() / 1000 && System.currentTimeMillis() / 1000 < b.prog.e
+                    val n = System.currentTimeMillis() / 1000
+                    val live = b.prog.s <= n && n < b.prog.e
                     boxPaint.color = if (live) adjustAlpha(Theme.accent, 0.45f) else adjustAlpha(Theme.accent, 0.22f)
                     c.drawRoundRect(clipRect, 10f, 10f, boxPaint)
                     val selected = selectedProg?.s == b.prog.s && selectedProg?.e == b.prog.e && i == selectedRow
                     if (selected) {
-                        boxStroke.color = Theme.accent
+                        boxStroke.color = accent
                         c.drawRoundRect(clipRect, 10f, 10f, boxStroke)
                     }
                     c.save()
@@ -162,6 +215,16 @@ class AllEpgView @JvmOverloads constructor(
                     subPaint.textSize = 15f * UiScale.f
                     c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
                         clipRect.left + 8f, clipRect.top + 42f * UiScale.f, subPaint)
+                    // Прошедшая передача, доступная в архиве, — значок.
+                    if (b.prog.e <= n && !live && archiveMark(b.prog) && clipRect.width() > 42f) {
+                        markIcon?.let {
+                            val s = (22 * UiScale.f).toInt()
+                            val l = (clipRect.right - s - 8f).toInt()
+                            val tp = (clipRect.top + 6f).toInt()
+                            it.setBounds(l, tp, l + s, tp + s)
+                            it.draw(c)
+                        }
+                    }
                     c.restore()
                 }
             }
@@ -171,10 +234,104 @@ class AllEpgView @JvmOverloads constructor(
         val now = System.currentTimeMillis() / 1000
         if (now in start..start + span) {
             val x = timeX(now)
-            linePaint.color = Theme.accent
+            linePaint.color = accent
             linePaint.strokeWidth = 3f
-            c.drawLine(x, headerH.toFloat(), x, height.toFloat(), linePaint)
+            c.drawLine(x, maxOf(infoH, gridTop).toFloat(), x, height.toFloat(), linePaint)
         }
+        c.restore()
+    }
+
+    /** Верхняя панель: канал, передача, время, прогресс и полное описание. */
+    private fun drawInfo(c: Canvas, h: Int) {
+        val row = rows.getOrNull(selectedRow)
+        val p = selectedProg
+        val pad = 24f * UiScale.f
+        val accent = Theme.accent
+        c.drawRect(0f, 0f, width.toFloat(), h.toFloat(), paint.apply { color = adjustAlpha(Theme.deep, 0.96f) })
+        c.drawLine(0f, h.toFloat(), width.toFloat(), h.toFloat(), linePaint.apply { color = adjustAlpha(accent, 0.5f); strokeWidth = 2f })
+        textPaint.color = accent
+        textPaint.textSize = 24f * UiScale.f
+        textPaint.isFakeBoldText = true
+        val chanTitle = if (row == null) "" else (if (row.favorite) "★ " else "") + row.channel.name
+        c.drawText(chanTitle, pad, 36f * UiScale.f, textPaint)
+        val kindText = when (selectedKind) {
+            Kind.LIVE -> L.t("Сейчас в эфире")
+            Kind.ARCHIVE -> L.t("Архив")
+            Kind.FUTURE -> L.t("Скоро")
+            Kind.OLD -> ""
+        }
+        textPaint.textSize = 16f * UiScale.f
+        textPaint.color = Theme.gray
+        if (kindText.isNotEmpty()) {
+            val kw = textPaint.measureText(kindText)
+            c.drawText(kindText, width - pad - kw, 36f * UiScale.f, textPaint)
+        }
+        textPaint.isFakeBoldText = false
+
+        if (p == null) {
+            textPaint.textSize = 20f * UiScale.f
+            textPaint.color = Theme.gray
+            c.drawText(L.t("Выберите передачу"), pad, 76f * UiScale.f, textPaint)
+            return
+        }
+        textPaint.textSize = 28f * UiScale.f
+        textPaint.color = Color.WHITE
+        textPaint.isFakeBoldText = true
+        c.drawText(TextUtils.ellipsize(p.title, textPaint, width - 2 * pad, TextUtils.TruncateAt.END).toString(),
+            pad, 76f * UiScale.f, textPaint)
+        textPaint.isFakeBoldText = false
+
+        val n = System.currentTimeMillis() / 1000
+        val dur = EpgAllLogic.minutes(p)
+        val info = "${EpgAllLogic.hhmm(p.s)}–${EpgAllLogic.hhmm(p.e)}   ·   ${dur} ${L.t("мин")}"
+        textPaint.textSize = 18f * UiScale.f
+        textPaint.color = accent
+        c.drawText(info, pad, 106f * UiScale.f, textPaint)
+
+        // Полоса прогресса — только для 현재щей передачи.
+        if (p.s <= n && n < p.e) {
+            val barTop = 118f * UiScale.f
+            val barW = width - 2 * pad
+            paint.color = adjustAlpha(Theme.gray, 0.35f)
+            c.drawRoundRect(RectF(pad, barTop, pad + barW, barTop + 6f * UiScale.f), 3f, 3f, paint)
+            val frac = ((n - p.s).toFloat() / (p.e - p.s).toFloat()).coerceIn(0f, 1f)
+            paint.color = accent
+            c.drawRoundRect(RectF(pad, barTop, pad + barW * frac, barTop + 6f * UiScale.f), 3f, 3f, paint)
+        }
+
+        if (p.description.isNotEmpty()) {
+            textPaint.textSize = 18f * UiScale.f
+            textPaint.color = Color.WHITE
+            val maxH = (h - 138f * UiScale.f).toInt().coerceAtLeast(0)
+            val lines = wrap(textPaint, p.description, (width - 2 * pad).toInt(), maxH)
+            var y = 140f * UiScale.f
+            for (line in lines) {
+                c.drawText(line, pad, y, textPaint)
+                y += 25f * UiScale.f
+            }
+        }
+    }
+
+    /** Переносит текст по словам; обрезает, если строк больше места в панели. */
+    private fun wrap(p: Paint, text: String, maxW: Int, maxLinesPx: Int): List<String> {
+        val out = ArrayList<String>()
+        val lineH = 25f * UiScale.f
+        val maxLines = maxOf(1, (maxLinesPx / lineH).toInt())
+        for (paragraph in text.split('\n')) {
+            var line = ""
+            for (word in paragraph.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
+                val test = if (line.isEmpty()) word else "$line $word"
+                if (p.measureText(test) <= maxW) line = test
+                else {
+                    if (line.isNotEmpty()) out.add(line)
+                    line = word
+                    if (out.size >= maxLines) return out.take(maxLines)
+                }
+            }
+            if (line.isNotEmpty()) out.add(line)
+            if (out.size >= maxLines) return out.take(maxLines)
+        }
+        return out
     }
 
     private fun adjustAlpha(color: Int, f: Float): Int {
@@ -192,7 +349,7 @@ class AllEpgView @JvmOverloads constructor(
     }
 
     override fun performClick(): Boolean {
-        val row = (motionY - headerH).toInt() / rowH
+        val row = (motionY - headerH + scrollY - infoH).toInt() / rowH
         if (row in rows.indices) onRowClick?.invoke(row, progAt(row, motionX))
         return super.performClick()
     }

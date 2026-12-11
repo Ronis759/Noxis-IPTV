@@ -58,4 +58,31 @@ class EpgAllLogicTest {
         assertEquals("10:00", EpgAllLogic.hhmm(36000))
         assertEquals("23:30", EpgAllLogic.hhmm(84600))
     }
+
+    @Test
+    fun neighbor_movesWithinListAndStopsAtEdges() {
+        assertEquals(progs[1], EpgAllLogic.neighbor(progs, progs[0], 1, 0))
+        assertEquals(progs[0], EpgAllLogic.neighbor(progs, progs[1], -1, 0))
+        assertEquals(progs[0], EpgAllLogic.neighbor(progs, progs[0], -1, 0))
+        assertEquals(progs[3], EpgAllLogic.neighbor(progs, progs[3], 1, 0))
+    }
+
+    @Test
+    fun neighbor_whenNothingSelected_usesCurrent() {
+        assertEquals(progs[1], EpgAllLogic.neighbor(progs, null, 1, 2000))
+    }
+
+    @Test
+    fun reveal_bringsProgramIntoView() {
+        assertEquals(1800L, EpgAllLogic.reveal(Prog(9000, 10800, "a"), 0, 9000, 0))
+        assertEquals(0L, EpgAllLogic.reveal(Prog(0, 1800, "a"), 1800, 9000, 0))
+        assertEquals(1800L, EpgAllLogic.reveal(Prog(0, 1800, "a"), 1800, 9000, 1800))
+        assertEquals(3600L, EpgAllLogic.reveal(Prog(0, 1800, "a"), 5000, 9000, 3600))
+    }
+
+    @Test
+    fun minutes_roundsUp() {
+        assertEquals(30, EpgAllLogic.minutes(Prog(0, 1800, "a")))
+        assertEquals(46, EpgAllLogic.minutes(Prog(0, 2701, "a")))
+    }
 }

@@ -48,4 +48,36 @@ object EpgAllLogic {
         val s = ((sec % 86400) + 86400) % 86400
         return "${(s / 3600).toString().padStart(2, '0')}:${((s % 3600) / 60).toString().padStart(2, '0')}"
     }
+
+    /** Индекс передачи в списке по паре (s,e); -1 если её уже нет в программе. */
+    fun indexOf(list: List<Prog>, p: Prog?): Int =
+        if (p == null) -1 else list.indexOfFirst { it.s == p.s && it.e == p.e }
+
+    /**
+     * Соседняя передача: [dir] = -1 — предыдущая, +1 — следующая.
+     * Если выбранной нет — возвращаем текущую для [t]. По краям списка остаёмся на крайней передаче.
+     */
+    fun neighbor(list: List<Prog>, current: Prog?, dir: Int, t: Long): Prog? {
+        if (list.isEmpty()) return null
+        val i = indexOf(list, current)
+        if (i < 0) return list.getOrNull(currentIndex(list, t))
+        return list.getOrNull((i + dir).coerceIn(0, list.lastIndex))
+    }
+
+    /**
+     * Сдвигает окно так, чтобы передача была видна целиком (насколько позволяет [span]),
+     * но не раньше [minStart]. Возвращает новое начало окна.
+     */
+    fun reveal(p: Prog, start: Long, span: Long, minStart: Long): Long {
+        val end = start + span
+        val newStart = when {
+            p.e > end -> p.e - span
+            p.s < start -> p.s
+            else -> start
+        }
+        return maxOf(minStart, newStart)
+    }
+
+    /** Длительность передачи в минутах (округлено вверх). */
+    fun minutes(p: Prog): Int = ((p.e - p.s + 59) / 60).toInt().coerceAtLeast(0)
 }
