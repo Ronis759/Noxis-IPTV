@@ -3316,21 +3316,32 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Будущая передача — диалог с напоминанием. */
+    /**
+     * Будущая передача — диалог без описания с двумя действиями:
+     * «Напомнить» — в начале передачи окно с отменой и обратным отсчётом 10 секунд;
+     * «Переключить автоматически» — в начале передачи сразу включить канал, без окна.
+     */
     private fun futureProgDialog(c: Channel, p: Prog) {
-        val text = buildString {
-            append(hm(p.s)).append("–").append(hm(p.e))
-            append("\n").append(L.f("{0} мин", EpgAllLogic.minutes(p)))
-            if (p.description.isNotEmpty()) append("\n\n").append(p.description)
-        }
-        // Простой диалог: одна кнопка «Напомнить/Снять напоминание» и «Отмена».
-        // Напоминание сработает в начале передачи: приложение само переключится на канал.
+        val text = hm(p.s) + "–" + hm(p.e) + "\n" + L.f("{0} мин", EpgAllLogic.minutes(p))
         val has = hasReminder(c, p)
-        val remindLabel = if (has) L.t("Снять напоминание") else L.t("Напомнить")
+        val items = arrayOf(
+            if (has) L.t("Снять напоминание") else L.t("Напомнить о передаче"),
+            L.t("Переключить автоматически")
+        )
         android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
             .setTitle(p.title)
-            .setMessage(text + "\n\n" + L.t("В начале передачи приложение само переключится на этот канал."))
-            .setPositiveButton(remindLabel) { _, _ -> toggleReminder(c, p); renderEpgAll() }
+            .setMessage(text)
+            .setSingleChoiceItems(items, -1) { d, w ->
+                d.dismiss()
+                when (w) {
+                    0 -> {
+                        // Повторное нажатие снимает установленное напоминание.
+                        if (has) removeReminder(c, p) else toggleReminder(c, p, auto = false)
+                    }
+                    1 -> toggleReminder(c, p, auto = true)
+                }
+                renderEpgAll()
+            }
             .setNegativeButton(L.t("Отмена"), null)
             .show()
     }
@@ -6017,8 +6028,14 @@ class MainActivity : Activity() {
         // Напоминание показываем один раз: из настроек убираем.
         reminders = Reminders.remove(reminders, r.okey, r.s)
         saveReminders()
-        remDialogShowing = true
         val ch = chans.firstOrNull { it.okey == r.okey }
+        if (ch != null && r.auto) {
+            // Автопереключение: без окна и без обратного отсчёта — сразу на передачу в эфире.
+            switchByReminder(ch, r)
+            ui.post { showNextReminder() }
+            return
+        }
+        remDialogShowing = true
         val name = ch?.name ?: r.name
         val msg = L.f("Сейчас начинается: {0}", r.title) + "\n" +
             hm(r.s) + "–" + hm(r.e) + (if (name.isNotEmpty()) "\n" + name else "")
@@ -6055,7 +6072,7 @@ class MainActivity : Activity() {
         remCountdown = tick
         if (isFinishing || isDestroyed) {
             // Вернуть напоминание, чтобы оно не потерялось.
-            reminders = Reminders.toggle(reminders, Reminders.Item(r.okey, r.s, r.e, r.name, r.title))
+            reminders = Reminders.toggle(reminders, Reminders.Item(r.okey, r.s, r.e, r.name, r.title, r.auto))
             saveReminders()
             remQueue.addFirst(r)
             cancelRemCountdown()
@@ -6070,15 +6087,23 @@ class MainActivity : Activity() {
     private fun hasReminder(c: Channel, p: Prog): Boolean =
         Reminders.contains(reminders, c.okey, p.s)
 
-    /** Ставит или снимает напоминание на будущую передачу. false — передача уже началась. */
-    private fun toggleReminder(c: Channel, p: Prog): Boolean {
+    /** Ставит напоминание на будущую передачу. [auto] — переключиться сразу, без окна напоминания. */
+    private fun toggleReminder(c: Channel, p: Prog, auto: Boolean = false): Boolean {
         if (p.s <= now()) return false
-        val had = hasReminder(c, p)
-        val item = Reminders.Item(c.okey, p.s, p.e, c.name, p.title)
+        if (hasReminder(c, p)) removeReminder(c, p)
+        val item = Reminders.Item(c.okey, p.s, p.e, c.name, p.title, auto)
         reminders = Reminders.toggle(reminders, item)
         saveReminders()
-        toast(if (had) L.f("Напоминание снято: {0}", p.title) else L.f("Напоминание установлено: {0}", p.title))
+        toast(if (auto) L.f("Автопереключение установлено: {0}", p.title)
+              else L.f("Напоминание установлено: {0}", p.title))
         return true
+    }
+
+    /** Снимает напоминание с передачи [p] канала [c]. */
+    private fun removeReminder(c: Channel, p: Prog) {
+        reminders = Reminders.remove(reminders, c.okey, p.s)
+        saveReminders()
+        toast(L.f("Напоминание снято: {0}", p.title))
     }
 
     /* ---------- тихое автообновление программы ---------- */

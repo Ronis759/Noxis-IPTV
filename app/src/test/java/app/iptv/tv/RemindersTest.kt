@@ -11,8 +11,11 @@ class RemindersTest {
 
     @Test fun encode_decode_roundtrip() {
         val x = Reminders.Item("Кино\t#2", 10, 20, "Канал\\1", "Название\nв две строки")
-        val list = listOf(a, b, x)
+        val auto = Reminders.Item("Спорт", 7000, 8000, "Канал 3", "Матч", auto = true)
+        val list = listOf(a, b, x, auto)
         assertEquals(list, Reminders.decode(Reminders.encode(list)))
+        // Старая запись без шестого поля читается как обычное напоминание.
+        assertEquals(listOf(a), Reminders.decode("Кино\t1000\t2000\tКанал 1\tФильм"))
     }
 
     @Test fun empty_and_broken_lines_are_skipped() {

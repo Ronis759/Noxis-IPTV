@@ -8,13 +8,17 @@ package app.iptv.tv
  * поэтому переживает перезапуск, пересортировку каналов и обновление плейлиста.
  */
 object Reminders {
-    /** [okey] — устойчивый ключ канала, [s]/[e] — начало и конец передачи в секундах. */
+    /**
+     * [okey] — устойчивый ключ канала, [s]/[e] — начало и конец передачи в секундах.
+     * [auto] — true: в начале передачи сразу переключиться на канал, без окна напоминания.
+     */
     data class Item(
         val okey: String,
         val s: Long,
         val e: Long,
         val name: String,
-        val title: String
+        val title: String,
+        val auto: Boolean = false
     )
 
     fun contains(list: List<Item>, okey: String, s: Long): Boolean =
@@ -36,7 +40,7 @@ object Reminders {
         list.filter { it.s <= now && it.e > now }.sortedBy { it.s }
 
     fun encode(list: List<Item>): String = list.joinToString("\n") { r ->
-        listOf(r.okey, r.s.toString(), r.e.toString(), r.name, r.title)
+        listOf(r.okey, r.s.toString(), r.e.toString(), r.name, r.title, if (r.auto) "1" else "0")
             .joinToString("\t") { esc(it) }
     }
 
@@ -49,7 +53,7 @@ object Reminders {
             val e = f[2].toLongOrNull() ?: return@mapNotNull null
             val okey = unesc(f[0])
             if (okey.isEmpty() || e <= s) return@mapNotNull null
-            Item(okey, s, e, unesc(f[3]), unesc(f[4]))
+            Item(okey, s, e, unesc(f[3]), unesc(f[4]), f.getOrNull(5) == "1")
         }.distinctBy { it.okey to it.s }
     }
 
