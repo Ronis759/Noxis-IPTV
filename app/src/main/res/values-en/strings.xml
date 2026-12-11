@@ -5,7 +5,7 @@
     <string name="github_repo">Ronis759/Noxis-IPTV</string>
     <string name="about_dev">Noxis IPTV</string>
     <string name="about_desc">An app for watching IPTV on Android TV and TV boxes: live TV, TV guide, catch-up archive, favorites, groups and custom channel order, automatic reconnection and updates from GitHub.</string>
-    <string name="about_changes">• Version 2.9.87: anonymous install tracking (no personal data) to see how many devices run the app
+    <string name="about_changes">• Version 2.9.89: \"All-channel TV guide\" — grid of programs in the left rail (up/down — channel, left/right — time, OK — actions)\n• Version 2.9.87: anonymous install tracking (no personal data) to see how many devices run the app
 • Version 2.9.86: "Refresh playlist" button in Sources — fetches an up-to-date list by URL
 • Version 2.9.85: audio track and subtitles picker via the ♫ badge in the channel info bar, EPG badge refreshes the guide, XMLTV URLs are filled in from playlists automatically, time zone is set in the "Playlist guides" submenu
 • Version 2.9.84: TV guide tab — global URL on top and a submenu with per-playlist guides (own URL and time zone for each), per-playlist TV guide, fixed a re-added playlist missing from the list, XMLTV and address editing fixes

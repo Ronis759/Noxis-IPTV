@@ -67,6 +67,7 @@ object Theme {
         const val HISTORY = 0xFFE67E22.toInt()  // история — оранжевый
         const val FAVORITE = 0xFFF1C40F.toInt() // избранное — жёлтый
         const val FIND = 0xFF1ABC9C.toInt()     // поиск — бирюзовый
+        const val GUIDE = 0xFF00BCD4.toInt()    // телепрограмма всех каналов — голубой
         const val GROUPS = 0xFF9B59B6.toInt()   // группы — фиолетовый
         const val CATEGORY = 0xFF607D8B.toInt() // пользовательские группы — серо-синий
     }
