@@ -5131,7 +5131,7 @@ class MainActivity : Activity() {
         val urls = allPlaylists().map { it.epg.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-        return if (urls.isNotEmpty()) urls.joinToString(",") else "https://epgx.net/epg.xml.gz"
+        return if (urls.isNotEmpty()) urls.joinToString(",") else DEFAULT_EPG
     }
 
     /** Подпись кнопки подменю EPG плейлистов с текущим количеством плейлистов. */
@@ -5900,7 +5900,7 @@ class MainActivity : Activity() {
     private fun epgSources(chs: List<Channel>, plEpg: String): List<EpgSource> {
         if (chs.isEmpty()) return emptyList()
         val global = (prefs.getString("epg", "") ?: "").trim()
-        val fallback = global.ifEmpty { plEpg }.ifEmpty { getString(R.string.default_epg) }
+        val fallback = global.ifEmpty { plEpg }.ifEmpty { DEFAULT_EPG }
         val byKey = savedPlaylists().associateBy({ it.pl }, { it.epg.trim() })
         // Адрес из M3U (url-tvg) запомнен по ключу каждого плейлиста при загрузке.
         val tzs = epgTzMap()

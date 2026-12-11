@@ -34,6 +34,8 @@ class Channel(
 }
 
 class Prog(val s: Long, val e: Long, val title: String, val description: String = "")
+/** Общая ссылка на телепрограмму, когда у плейлиста нет своего url-tvg. */
+const val DEFAULT_EPG = "https://epgx.net/epg.xml.gz"
 class Playlist(val ch: List<Channel>, val epgUrl: String)
 class HttpCodeException(val code: Int) : IOException("HTTP $code")
 /** Ответ больше допустимого размера (защита от огромных плейлистов, логотипов и «gzip-бомб»). */

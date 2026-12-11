@@ -174,7 +174,9 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
                     if (!anyPublished && all.size == 1) l.onError(ex)
                 }
             }
-            if (!anyPublished && !haveData) l.onNoUrl()
+            // «адрес не указан» — только если адресов действительно нет. Если адрес был,
+            // но программа не загрузилась/не совпала — это уже ошибка загрузки, а не отсутствие адреса.
+            if (!anyPublished && !haveData) l.onError(IOException(L.t("не удалось загрузить программу передач")))
         }
     }
 

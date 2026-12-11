@@ -334,21 +334,46 @@ class AllEpgView @JvmOverloads constructor(
             }
         }
 
-        // Правая колонка: подробное описание во всю ширину.
+        // Правая колонка: полное название (жирным) + подробное описание во всю ширину.
         if (rightW > 0) {
-            textPaint.textSize = 19f * UiScale.f
-            textPaint.color = Color.WHITE
-            if (p != null && p.description.isNotEmpty()) {
-                val maxH = (h - 36f * UiScale.f).toInt().coerceAtLeast(0)
-                val lines = wrap(textPaint, p.description, rightW, maxH)
-                var y = 36f * UiScale.f
-                for (line in lines) {
-                    c.drawText(line, rightX.toFloat(), y, textPaint)
-                    y += 25f * UiScale.f
-                }
-            } else {
+            val lineH = 25f * UiScale.f
+            val top = 36f * UiScale.f
+            val availH = (h - top - 14f * UiScale.f).toInt().coerceAtLeast(0)
+            var y = top
+
+            if (p == null) {
+                textPaint.textSize = 19f * UiScale.f
                 textPaint.color = Theme.gray
-                c.drawText(L.t("Нет описания"), rightX.toFloat(), 40f * UiScale.f, textPaint)
+                c.drawText(L.t("Выберите передачу"), rightX.toFloat(), y, textPaint)
+            } else {
+                // Полное название — жирным, переносится по словам; приоритет по высоте.
+                textPaint.textSize = 22f * UiScale.f
+                textPaint.color = Color.WHITE
+                textPaint.isFakeBoldText = true
+                val titleLines = wrap(textPaint, p.title, rightW, availH)
+                for (line in titleLines) {
+                    c.drawText(line, rightX.toFloat(), y, textPaint)
+                    y += lineH
+                }
+                textPaint.isFakeBoldText = false
+
+                if (p.description.isNotEmpty()) {
+                    y += 8f * UiScale.f
+                    textPaint.textSize = 18f * UiScale.f
+                    textPaint.color = Color.WHITE
+                    val leftH = (h - y - 10f * UiScale.f).toInt().coerceAtLeast(0)
+                    if (leftH > 0) {
+                        val descLines = wrap(textPaint, p.description, rightW, leftH)
+                        for (line in descLines) {
+                            c.drawText(line, rightX.toFloat(), y, textPaint)
+                            y += lineH
+                        }
+                    }
+                } else {
+                    textPaint.textSize = 18f * UiScale.f
+                    textPaint.color = Theme.gray
+                    c.drawText(L.t("Нет описания"), rightX.toFloat(), y + 4f * UiScale.f, textPaint)
+                }
             }
         }
     }
