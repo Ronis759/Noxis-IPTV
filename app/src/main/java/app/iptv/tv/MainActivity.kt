@@ -50,6 +50,9 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -94,6 +97,7 @@ class MainActivity : Activity() {
     /** Слушатели плеера хранятся в полях, чтобы их можно было снять в onDestroy (иначе утечка Activity). */
     private lateinit var playbackListener: Player.Listener
     private lateinit var tracksListener: Player.Listener
+    private val diagEvents = StringBuilder()   // события плеера для окна диагностики
     private lateinit var pv: PlayerView
     private lateinit var root: FrameLayout
     private lateinit var hudBox: LinearLayout
@@ -430,7 +434,7 @@ class MainActivity : Activity() {
     /** Диагностика: если поток висит в буферизации, показываем состояние на экране. */
     private val diagRun = Runnable {
         if (player.playbackState == Player.STATE_BUFFERING && !player.isPlaying) {
-            val info = "state=BUFFERING\nhls=$triedHls\nurl=${Iptv.redactUrl(lastUrl)}\nua=${Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }}"
+            val info = "state=BUFFERING\nhls=$triedHls\nurl=${Iptv.redactUrl(lastUrl)}\nua=${Iptv.customUa.ifEmpty { Iptv.goodUa ?: Iptv.DEFAULT_UA }}\n---\n$diagEvents"
             android.util.Log.e("NoxisPlayback", "DIAG $info")
             showOverlayDialog(L.t("Диагностика потока"), TextView(this@MainActivity).apply {
                 text = info
@@ -633,6 +637,21 @@ class MainActivity : Activity() {
         }
         player.addListener(playbackListener)
         player.addListener(tracksListener)
+        // Диагностика: запоминаем ключевые события загрузки (источники, ошибки, несуществующие типы).
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onLoadStarted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+                diagEvents.append("LOAD ${mediaLoadData.dataType}\n")
+                if (diagEvents.length > 2000) diagEvents.delete(0, diagEvents.length - 2000)
+            }
+            override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
+                diagEvents.append("LOADERR ${mediaLoadData.dataType} ${error.javaClass.simpleName}: ${error.message}\n")
+                if (diagEvents.length > 2000) diagEvents.delete(0, diagEvents.length - 2000)
+            }
+            override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
+                diagEvents.append("PLAYERERR ${error.errorCodeName}: ${error.message}\n")
+                if (diagEvents.length > 2000) diagEvents.delete(0, diagEvents.length - 2000)
+            }
+        })
         // TextureView вместо SurfaceView: из кадра делается размытие под панелями — всегда при включённом стекле
         Glass.frostVideo = Glass.on
         pv = if (Glass.frostVideo) (layoutInflater.inflate(R.layout.player_view, root, false) as PlayerView) else PlayerView(this)
@@ -3435,6 +3454,7 @@ class MainActivity : Activity() {
 
     /* ---------- воспроизведение ---------- */
     private fun playUrl(url: String, hls: Boolean = false) {
+        diagEvents.setLength(0)
         lastUrl = url; triedHls = hls
         val mi = MediaItem.Builder().setUri(url)
         // Явно помечаем HLS и по пути до '?' — иначе ссылка вида index.m3u8?token=… не распознаётся
