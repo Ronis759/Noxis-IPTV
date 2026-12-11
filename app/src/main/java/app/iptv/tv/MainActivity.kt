@@ -3235,7 +3235,8 @@ class MainActivity : Activity() {
             AllEpgView.ChannelRow(c, list, favorite = isFav(c))
         }
         v.setData(rows, epgAllStart, epgAllSpan, epgAllRow, epgAllProg, epgAllKind,
-            archiveMark = { p -> epgArchiveAvailable(epgAllRows[epgAllRow], p) })
+            archiveMark = { p -> epgArchiveAvailable(epgAllRows[epgAllRow], p) },
+            reminderMark = { c, p -> hasReminder(c, p) })
     }
 
     /** Выбрана передача или нет — обновляем тип и держим её в окне. */
@@ -3304,8 +3305,12 @@ class MainActivity : Activity() {
         val p = epgAllProg
         if (p == null) { toast(L.t("Для этого канала нет программы передач")); return }
         when (epgAllKind) {
-            AllEpgView.Kind.LIVE -> { setZap(); playChan(c); closeEpgAll() }
-            AllEpgView.Kind.ARCHIVE -> { setZap(); playChan(c); closeEpgAll(); playArch(p) }
+            // Из сетки всегда убираем и саму сетку, и список каналов: экран остаётся на эфире/архиве.
+            AllEpgView.Kind.LIVE -> { setZap(); closePanels(); playChan(c); closeEpgAll() }
+            // Архив запускаем сразу, без мигания прямым эфиром этого канала.
+            AllEpgView.Kind.ARCHIVE -> {
+                setZap(); closePanels(); playChan(c, start = false); closeEpgAll(); playArch(p)
+            }
             AllEpgView.Kind.FUTURE -> futureProgDialog(c, p)
             AllEpgView.Kind.OLD -> showProgDescription(p)
         }
@@ -3318,16 +3323,15 @@ class MainActivity : Activity() {
             append("\n").append(L.f("{0} мин", EpgAllLogic.minutes(p)))
             if (p.description.isNotEmpty()) append("\n\n").append(p.description)
         }
-        val remindLabel = if (hasReminder(c, p)) L.t("Снять напоминание") else L.t("Напомнить")
-        val items = arrayOf(remindLabel, L.t("Закрыть"))
+        // Простой диалог: одна кнопка «Напомнить/Снять напоминание» и «Отмена».
+        // Напоминание сработает в начале передачи: приложение само переключится на канал.
+        val has = hasReminder(c, p)
+        val remindLabel = if (has) L.t("Снять напоминание") else L.t("Напомнить")
         android.app.AlertDialog.Builder(this@MainActivity, R.style.GlassDialog)
             .setTitle(p.title)
-            .setMessage(text)
-            .setSingleChoiceItems(items, 0) { d, w ->
-                d.dismiss()
-                if (w == 0) { toggleReminder(c, p); renderEpgAll() }
-            }
-            .setNegativeButton(L.t("Закрыть"), null)
+            .setMessage(text + "\n\n" + L.t("В начале передачи приложение само переключится на этот канал."))
+            .setPositiveButton(remindLabel) { _, _ -> toggleReminder(c, p); renderEpgAll() }
+            .setNegativeButton(L.t("Отмена"), null)
             .show()
     }
 
@@ -3394,7 +3398,8 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun playChan(c: Channel) {
+    /** [start] —false, когда сразу после выбора канала включится архив: эфир на секунду не включаем. */
+    private fun playChan(c: Channel, start: Boolean = true) {
         saveArcPos()
         cur = c; arch = null; arcCands = emptyList(); startPos = 0L
         hideSeek.run()
@@ -3402,7 +3407,7 @@ class MainActivity : Activity() {
         prefs.edit().putInt("last", c.idx).putString("lastk", c.okey)
             .putString("lastk_$plKey", c.okey).apply()
         addHist(c)
-        startUrl(c.url)
+        if (start) startUrl(c.url)
         hud()
     }
 

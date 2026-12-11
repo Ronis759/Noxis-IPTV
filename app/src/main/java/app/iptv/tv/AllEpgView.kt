@@ -45,6 +45,7 @@ class AllEpgView @JvmOverloads constructor(
     private var selectedProg: Prog? = null
     private var selectedKind = Kind.LIVE
     private var archiveMark: (Prog) -> Boolean = { false }
+    private var reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false }
     private var scrollY = 0
     private val logoCache = HashMap<String, Drawable>()
     private val markIcon: Drawable? by lazy {
@@ -91,7 +92,8 @@ class AllEpgView @JvmOverloads constructor(
     fun setData(
         list: List<ChannelRow>, start: Long, span: Long, selectedRow: Int,
         selectedProg: Prog?, kind: Kind = Kind.LIVE,
-        archiveMark: (Prog) -> Boolean = { false }
+        archiveMark: (Prog) -> Boolean = { false },
+        reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false }
     ) {
         this.rows = list
         this.start = start
@@ -100,6 +102,7 @@ class AllEpgView @JvmOverloads constructor(
         this.selectedProg = selectedProg
         this.selectedKind = kind
         this.archiveMark = archiveMark
+        this.reminderMark = reminderMark
         keepSelectionVisible()
         invalidate()
     }
@@ -223,13 +226,21 @@ class AllEpgView @JvmOverloads constructor(
                     c.drawText("${EpgAllLogic.hhmm(b.prog.s)}–${EpgAllLogic.hhmm(b.prog.e)}",
                         clipRect.left + 8f, clipRect.top + 42f * UiScale.f, subPaint)
                     // Прошедшая передача, доступная в архиве, — значок.
-                    if (b.prog.e <= n && !live && archiveMark(b.prog) && clipRect.width() > 42f) {
-                        markIcon?.let {
-                            val s = (22 * UiScale.f).toInt()
-                            val l = (clipRect.right - s - 8f).toInt()
-                            val tp = (clipRect.top + 6f).toInt()
-                            it.setBounds(l, tp, l + s, tp + s)
-                            it.draw(c)
+                    if (clipRect.width() > 42f) {
+                        val s = (22 * UiScale.f).toInt()
+                        val l = (clipRect.right - s - 8f).toInt()
+                        val tp = (clipRect.top + 6f).toInt()
+                        when {
+                            b.prog.s > n && reminderMark(row.channel, b.prog) -> {
+                                // Будущая передача с напоминанием — будильник.
+                                textPaint.color = Theme.accent
+                                textPaint.textSize = 20f * UiScale.f
+                                c.drawText("⏰", l.toFloat(), tp + s.toFloat(), textPaint)
+                            }
+                            b.prog.e <= n && !live && archiveMark(b.prog) -> markIcon?.let {
+                                it.setBounds(l, tp, l + s, tp + s)
+                                it.draw(c)
+                            }
                         }
                     }
                     c.restore()
