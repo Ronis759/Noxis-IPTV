@@ -384,6 +384,7 @@ class MainActivity : Activity() {
 
     /* ---------- телепрограмма всех каналов (сетка) ---------- */
     private var epgAll: AllEpgView? = null
+    private var glassPlate: LiquidGlass? = null   // пластина «Анимаций iOS27»
     private var epgAllRows: List<Channel> = emptyList()   // каналы текущей группы
     private var epgAllStart = 0L
     private var epgAllSpan = EpgAllLogic.DEFAULT_SPAN
@@ -503,6 +504,7 @@ class MainActivity : Activity() {
         Theme.use(prefs.getString("theme", "teal"))
         Glass.on = prefs.getBoolean("glass", false) && Theme.current.id != "contrast"
         LiquidGlass.enabled = prefs.getBoolean("tvos", true)
+        LiquidGlass.suppressed = false
         clockOn = prefs.getBoolean("clockon", false)
         clockPos = prefs.getInt("clockpos", 0)
         reopenSetup = prefs.getBoolean("reopen", false)
@@ -644,7 +646,7 @@ class MainActivity : Activity() {
         reminders = Reminders.decode(prefs.getString("rem", "") ?: "")
 
         buildHud(); buildOsdPanel(); buildSeek(); buildPanels(); buildSetup(); buildToast(); applyFont()
-        LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
+        glassPlate = LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
         // тип архива по умолчанию — flussonic (один раз переводим и ранее сохранённое значение по умолчанию)
         if (prefs.getInt("ctv", 0) < 1) prefs.edit().putString("ct", "flussonic").putInt("ctv", 1).apply()
         ctype = prefs.getString("ct", "flussonic") ?: "flussonic"
@@ -3252,7 +3254,10 @@ class MainActivity : Activity() {
             else -> AllEpgView.Kind.FUTURE
         }
         val min = ((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - 8 * EpgAllLogic.STEP
-        epgAllStart = EpgAllLogic.reveal(p, epgAllStart, epgAllSpan, maxOf(0L, min))
+        // Текущая передача — «сейчас» строго по центру; архив/будущее — просто держим в окне.
+        epgAllStart = if (epgAllKind == AllEpgView.Kind.LIVE)
+            EpgAllLogic.centerOnTime(n, epgAllSpan, maxOf(0L, min))
+        else EpgAllLogic.reveal(p, epgAllStart, epgAllSpan, maxOf(0L, min))
     }
 
     /** Ставит фокус на текущую передачу канала [c]. */
@@ -3282,16 +3287,22 @@ class MainActivity : Activity() {
         if (epgAllRows.isEmpty()) { toast(L.t("Нет каналов для показа")); return }
         epgAllRow = epgAllRows.indexOfFirst { it === cur }.takeIf { it >= 0 } ?: 0
         val n = now()
-        epgAllStart = (((n / EpgAllLogic.STEP) * EpgAllLogic.STEP) - EpgAllLogic.STEP).coerceAtLeast(0)
+        // «Сейчас» — по центру правого блока передач.
+        epgAllStart = EpgAllLogic.centerOnTime(n, epgAllSpan, 0L)
         focusEpgCurrent(epgAllRows[epgAllRow])
         renderEpgAll()
         epgAll?.visibility = View.VISIBLE
         SpringAnim.appear(epgAll!!, SpringAnim.CENTER)
+        // Сетка сама рисует выделение — пластина iOS27 поверх неё только мешает.
+        LiquidGlass.suppressed = true
+        glassPlate?.reset()
         refreshRail()
     }
 
     private fun closeEpgAll() {
         epgAll?.visibility = View.GONE
+        LiquidGlass.suppressed = false
+        glassPlate?.reset()   // вернуть пластину без перелёта от старой позиции
         refreshRail()
     }
 

@@ -60,6 +60,12 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
         /** Включены ли анимации tvOS (Настройки → Оформление). */
         @Volatile var enabled = true
 
+        /**
+         * Временно убрать пластину (например, в сетке телепрограммы, где выделение рисует сам View).
+         * Пока true — пластина скрыта и не следует за фокусом.
+         */
+        @Volatile var suppressed = false
+
         /** Подключить стекло к окну экрана или диалога. null — анимации выключены в настройках или в системе. */
         fun watch(w: Window): LiquidGlass? {
             if (!enabled) return null
@@ -126,7 +132,7 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
     }
 
     private fun follow() {
-        if (!enabled) { fadeOut(); return }
+        if (!enabled || suppressed) { fadeOut(); return }
         val f = focusTarget()
         if (f == null || f.width == 0 || f.height == 0 || f.alpha == 0f || !f.isShown) {
             fadeOut()

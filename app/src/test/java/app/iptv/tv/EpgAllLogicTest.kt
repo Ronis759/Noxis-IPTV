@@ -81,6 +81,15 @@ class EpgAllLogicTest {
     }
 
     @Test
+    fun centerOnTime_centersAndRespectsMin() {
+        // «Сейчас» ровно по центру окна: start = now - span/2.
+        assertEquals(5500L, EpgAllLogic.centerOnTime(10000, 9000, 0))
+        // В начале отсчёта не уходим раньше minStart — полоса остаётся видна.
+        assertEquals(0L, EpgAllLogic.centerOnTime(1000, 9000, 0))
+        assertEquals(2000L, EpgAllLogic.centerOnTime(1000, 9000, 2000))
+    }
+
+    @Test
     fun minutes_roundsUp() {
         assertEquals(30, EpgAllLogic.minutes(Prog(0, 1800, "a")))
         assertEquals(46, EpgAllLogic.minutes(Prog(0, 2701, "a")))

@@ -78,6 +78,13 @@ object EpgAllLogic {
         return maxOf(minStart, newStart)
     }
 
+    /**
+     * Окно, в котором момент [t] стоит ровно по центру. Не уходит раньше [minStart],
+     * поэтому в начале отсчёта (когда до «сейчас» меньше половины окна) полоса всё равно видна.
+     */
+    fun centerOnTime(t: Long, span: Long, minStart: Long): Long =
+        maxOf(minStart, t - span / 2)
+
     /** Длительность передачи в минутах (округлено вверх). */
     fun minutes(p: Prog): Int = ((p.e - p.s + 59) / 60).toInt().coerceAtLeast(0)
 }
