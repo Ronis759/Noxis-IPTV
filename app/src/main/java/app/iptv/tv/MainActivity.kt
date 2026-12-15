@@ -843,6 +843,8 @@ class MainActivity : Activity() {
         btHudAudio.nextFocusLeftId = btHudDesc.id
         btHudAudio.nextFocusRightId = badgeEpg.id
         badgeEpg.nextFocusLeftId = btHudAudio.id
+        // ВНИЗ от последнего значка (EPG) — на полосу прогресса (seek bar).
+        badgeEpg.nextFocusDownId = hudBar.id
         btHudDesc.setOnClickListener { expandOsd() }
         btHudAudio.setOnClickListener { showAudio() }
         hudBadges = LinearLayout(this).apply {
@@ -867,6 +869,10 @@ class MainActivity : Activity() {
             max = 1000; visibility = View.GONE
             progressTintList = ColorStateList.valueOf(Theme.accent)
             progressBackgroundTintList = ColorStateList.valueOf(Theme.stroke)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            // В цепочке фокуса: снизу кнопок HUD (ⓘ → ♫ → EPG) — ВНИЗ переходит на seek bar
+            nextFocusUpId = btHudDesc.id
         }
         // описание передачи показывается не в плашке, а в отдельной панели над ней
         val hudCol = LinearLayout(this).apply {
@@ -6475,6 +6481,33 @@ class MainActivity : Activity() {
                     if (e.action == KeyEvent.ACTION_UP) {
                         unfocusHudBadges()
                         hud()   // фокус снят — плашка остаётся и гаснет как обычно
+                    }
+                    return true
+                }
+            }
+        }
+        // Фокус на полосе прогресса (seek bar) — ВЛЕВО/ВПРАВО перематывают, ВВЕРХ — назад к EPG.
+        if (::hudBar.isInitialized && hudBar.hasFocus() && hudBox.visibility == View.VISIBLE) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        if (arch != null) seekArch(-30000) else player.seekTo(maxOf(0L, player.currentPosition - 30000))
+                        showSeek()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        if (arch != null) seekArch(30000) else player.seekTo(player.currentPosition + 30000)
+                        showSeek()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        // Возврат к последнему значку (EPG) в цепочке HUD.
+                        badgeEpg.isFocusable = true
+                        badgeEpg.requestFocus()
                     }
                     return true
                 }
