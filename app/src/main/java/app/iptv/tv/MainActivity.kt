@@ -843,8 +843,6 @@ class MainActivity : Activity() {
         btHudAudio.nextFocusLeftId = btHudDesc.id
         btHudAudio.nextFocusRightId = badgeEpg.id
         badgeEpg.nextFocusLeftId = btHudAudio.id
-        // ВНИЗ от последнего значка (EPG) — на полосу прогресса (seek bar).
-        badgeEpg.nextFocusDownId = hudBar.id
         btHudDesc.setOnClickListener { expandOsd() }
         btHudAudio.setOnClickListener { showAudio() }
         hudBadges = LinearLayout(this).apply {
@@ -874,6 +872,8 @@ class MainActivity : Activity() {
             // В цепочке фокуса: снизу кнопок HUD (ⓘ → ♫ → EPG) — ВНИЗ переходит на seek bar
             nextFocusUpId = btHudDesc.id
         }
+        // Теперь hudBar.id уже есть — связываем ВНИЗ от EPG к seek bar
+        badgeEpg.nextFocusDownId = hudBar.id
         // описание передачи показывается не в плашке, а в отдельной панели над ней
         val hudCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
