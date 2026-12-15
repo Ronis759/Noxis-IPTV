@@ -843,8 +843,6 @@ class MainActivity : Activity() {
         btHudAudio.nextFocusLeftId = btHudDesc.id
         btHudAudio.nextFocusRightId = badgeEpg.id
         badgeEpg.nextFocusLeftId = btHudAudio.id
-        // ВНИЗ от последнего значка (EPG) — на полосу прогресса (seek bar).
-        badgeEpg.nextFocusDownId = hudBar.id
         btHudDesc.setOnClickListener { expandOsd() }
         btHudAudio.setOnClickListener { showAudio() }
         hudBadges = LinearLayout(this).apply {
@@ -1987,21 +1985,7 @@ class MainActivity : Activity() {
 
         // Tab 7: О программе (включает проверку обновлений)
         tab(L.t("О программе"), R.drawable.ic_tab_about, Theme.SetupTab.ABOUT) {
-            val logoRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                addView(logoView(160, 62), LinearLayout.LayoutParams(dp(160), dp(62)))
-                val balls = ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.ic_christmas_balls)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    isFocusable = false; isClickable = false
-                    contentDescription = null
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    layoutParams = LinearLayout.LayoutParams(dp(160), dp(62)).apply { leftMargin = dp(0) }
-                }
-                addView(balls)
-            }
-            addView(logoRow, LinearLayout.LayoutParams(-2, dp(62)).apply { bottomMargin = dp(10); gravity = android.view.Gravity.CENTER_HORIZONTAL })
+            addView(logoView(160, 62), LinearLayout.LayoutParams(dp(160), dp(62)).apply { bottomMargin = dp(10) })
             addView(tvVersion)
             addView(btUpd); addView(tvUpdStat)
             addView(gap())
