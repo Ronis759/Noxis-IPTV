@@ -394,14 +394,15 @@ class AllEpgView @JvmOverloads constructor(
                 pad, 80f * scale, textPaint)
             textPaint.isFakeBoldText = false
 
-            val dur = EpgAllLogic.minutes(p)
-            // День перед временем: сегодня → вчера → dd.MM. Без него «20:00–21:30» непонятно в архиве.
+            // Только день и время начала/окончания — продолжительность убрана, чтобы цифры не лезли
+            // на правый блок описания. Строку обрезаем по ширине левой колонки, как название канала.
             val day = dateLabel(p.s)
             val dayPrefix = if (day.isNotEmpty()) "$day " else ""
-            val info = "$dayPrefix${localHm(p.s)}–${localHm(p.e)}   ·   ${dur} ${L.t("мин")}"
+            val info = "$dayPrefix${localHm(p.s)}–${localHm(p.e)}"
             textPaint.textSize = 18f * scale
             textPaint.color = accent
-            c.drawText(info, pad, 112f * scale, textPaint)
+            c.drawText(TextUtils.ellipsize(info, textPaint, (leftW - 2 * pad), TextUtils.TruncateAt.END).toString(),
+                pad, 112f * scale, textPaint)
 
             var kindY = 140f * scale
             if (kindText.isNotEmpty()) {
