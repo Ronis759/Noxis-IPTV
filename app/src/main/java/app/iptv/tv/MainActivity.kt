@@ -2241,6 +2241,22 @@ class MainActivity : Activity() {
             btHudAudio.isFocusable = false
             badgeEpg.isFocusable = false
         }
+        // Также снимаем фокус с seek bar, если он был.
+        if (::hudBar.isInitialized && hudBar.hasFocus()) {
+            hudBar.isFocusable = false
+            hudBar.clearFocus()
+        }
+    }
+
+    /** Фокус на полосе прогресса (seek bar) — для перемотки ВЛЕВО/ВПРАВО.
+     * Включается временно при нажатии ВНИЗ на значках HUD. */
+    private fun focusHudSeek() {
+        if (!::hudBar.isInitialized || hudBox.visibility != View.VISIBLE) return
+        hudBar.isFocusable = true
+        hudBar.isFocusableInTouchMode = true
+        hudBar.requestFocus()
+        ui.removeCallbacks(hideHud)
+        ui.postDelayed(hideHud, 8000)   // не гасить панель, пока мотаем
     }
 
     /** Подпись активного значка ♫: выбранный язык звука. */
@@ -6461,6 +6477,45 @@ class MainActivity : Activity() {
                     if (e.action == KeyEvent.ACTION_UP) {
                         unfocusHudBadges()
                         hud()   // фокус снят — плашка остаётся и гаснет как обычно
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        focusHudSeek()
+                    }
+                    return true
+                }
+            }
+        }
+        // Фокус на полосе прогресса (seek bar) — ВЛЕВО/ВПРАВО перематывают, ВВЕРХ — назад к EPG.
+        if (::hudBar.isInitialized && hudBar.hasFocus() && hudBox.visibility == View.VISIBLE) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        if (arch != null) seekArch(-30000) else rewindProg()
+                        showSeek()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        if (arch != null) seekArch(30000) else player.seekTo(player.currentPosition + 30000)
+                        showSeek()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        // Возврат к последнему значку (EPG) в цепочке HUD.
+                        focusHudEpg()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        // OK на seek bar — снимаем фокус, панель остаётся.
+                        unfocusHudBadges()
                     }
                     return true
                 }
