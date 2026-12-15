@@ -1985,7 +1985,21 @@ class MainActivity : Activity() {
 
         // Tab 7: О программе (включает проверку обновлений)
         tab(L.t("О программе"), R.drawable.ic_tab_about, Theme.SetupTab.ABOUT) {
-            addView(logoView(160, 62), LinearLayout.LayoutParams(dp(160), dp(62)).apply { bottomMargin = dp(10) })
+            val logoRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(logoView(160, 62), LinearLayout.LayoutParams(dp(160), dp(62)))
+                val balls = ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_christmas_balls)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    isFocusable = false; isClickable = false
+                    contentDescription = null
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    layoutParams = LinearLayout.LayoutParams(dp(160), dp(62)).apply { leftMargin = dp(12) }
+                }
+                addView(balls)
+            }
+            addView(logoRow, LinearLayout.LayoutParams(-2, dp(62)).apply { bottomMargin = dp(10); gravity = android.view.Gravity.CENTER_HORIZONTAL })
             addView(tvVersion)
             addView(btUpd); addView(tvUpdStat)
             addView(gap())
