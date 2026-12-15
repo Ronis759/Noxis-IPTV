@@ -1995,7 +1995,7 @@ class MainActivity : Activity() {
                     isFocusable = false; isClickable = false
                     contentDescription = null
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    layoutParams = LinearLayout.LayoutParams(dp(160), dp(62)).apply { leftMargin = dp(12) }
+                    layoutParams = LinearLayout.LayoutParams(dp(160), dp(62)).apply { leftMargin = dp(0) }
                 }
                 addView(balls)
             }
