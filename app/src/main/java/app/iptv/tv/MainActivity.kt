@@ -519,7 +519,7 @@ class MainActivity : Activity() {
         root.setBackgroundColor(Color.BLACK)
         setContentView(root)
 
-        Theme.use(prefs.getString("theme", "teal"))
+        Theme.use(prefs.getString("theme", "blue"))
         Glass.on = prefs.getBoolean("glass", false) && Theme.current.id != "contrast"
         LiquidGlass.enabled = prefs.getBoolean("tvos", true)
         LiquidGlass.suppressed = false
@@ -648,7 +648,7 @@ class MainActivity : Activity() {
                 ln.substring(0, i).toLongOrNull()?.let { resume[ln.substring(i + 1)] = it }
             }
         }
-        panelDim = prefs.getInt("dim", 70).coerceIn(DIM_MIN, 100)
+        panelDim = prefs.getInt("dim", 85).coerceIn(DIM_MIN, 100)
         repo = Repository(this, prefs)
         updates = UpdateFlow(this, prefs, { toast(it) }) {
             runOnUiThread {
@@ -984,7 +984,11 @@ class MainActivity : Activity() {
 
     private fun lv(): ListView = ListView(this).apply {
         divider = null
-        selector = Glass.bg(Theme.selector, Glass.overWhite(Theme.selector, 0x38), 10f)   // заметная стеклянная подсветка
+        // При включённых «Анимациях iOS27» выделение рисует пластина LiquidGlass поверх списка —
+        // собственный прямоугольный селектор ListView сделать невидимым (null нельзя: AbsListView
+        // вылетает в setSelector), иначе под линзой остаётся матовая подложка.
+        selector = if (LiquidGlass.enabled) android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT) else
+            Glass.bg(Theme.selector, Glass.overWhite(Theme.selector, 0x38), 10f)
         isFocusable = true
         adapter = RowAdapter(this@MainActivity)
     }
