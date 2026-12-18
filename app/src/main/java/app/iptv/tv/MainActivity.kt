@@ -3278,7 +3278,7 @@ class MainActivity : Activity() {
             AllEpgView.ChannelRow(c, list, favorite = isFav(c))
         }
         v.setData(rows, epgAllStart, epgAllSpan, epgAllRow, epgAllProg, epgAllKind,
-            archiveMark = { p -> epgArchiveAvailable(epgAllRows[epgAllRow], p) },
+            archiveMark = { c, p -> epgArchiveAvailable(c, p) },
             reminderMark = { c, p -> hasReminder(c, p) },
             dateLabel = { t -> dateLabel(t) })
     }
@@ -6621,6 +6621,7 @@ class MainActivity : Activity() {
         if (currentActivity?.get() === this) currentActivity = null
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)  // Очистить ВСЕ callbacks Handler'а для предотвращения утечек
+        glassPlate?.dispose(); glassPlate = null
         Iptv.onUa = null
         if (::player.isInitialized) {
             if (::playbackListener.isInitialized) player.removeListener(playbackListener)

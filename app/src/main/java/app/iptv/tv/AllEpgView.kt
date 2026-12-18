@@ -78,7 +78,7 @@ class AllEpgView @JvmOverloads constructor(
     private var selectedRow = 0
     private var selectedProg: Prog? = null
     private var selectedKind = Kind.LIVE
-    private var archiveMark: (Prog) -> Boolean = { false }
+    private var archiveMark: (Channel, Prog) -> Boolean = { _, _ -> false }
     private var reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false }
     /** Подпись дня по местному календарю: «сегодня / вчера / завтра / dd.MM» (из MainActivity). */
     private var dateLabel: (Long) -> String = { "" }
@@ -131,7 +131,7 @@ class AllEpgView @JvmOverloads constructor(
     fun setData(
         list: List<ChannelRow>, start: Long, span: Long, selectedRow: Int,
         selectedProg: Prog?, kind: Kind = Kind.LIVE,
-        archiveMark: (Prog) -> Boolean = { false },
+        archiveMark: (Channel, Prog) -> Boolean = { _, _ -> false },
         reminderMark: (Channel, Prog) -> Boolean = { _, _ -> false },
         dateLabel: (Long) -> String = { "" }
     ) {
@@ -277,7 +277,7 @@ class AllEpgView @JvmOverloads constructor(
                     if (clipRect.width() < 8f) continue
                     val n = System.currentTimeMillis() / 1000
                     val live = b.prog.s <= n && n < b.prog.e
-                    val archived = b.prog.e <= n && !live && archiveMark(b.prog)
+                    val archived = b.prog.e <= n && !live && archiveMark(row.channel, b.prog)
                     boxPaint.color = when {
                         live -> adjustAlpha(Theme.accent, 0.45f)
                         archived -> adjustAlpha(complement(Theme.accent), 0.30f)  // архив — цвет, отличный от акцента темы
@@ -542,8 +542,13 @@ class AllEpgView @JvmOverloads constructor(
     }
 
     override fun performClick(): Boolean {
-        val row = (motionY - headerH + scrollY - infoH).toInt() / rowH
-        if (row in rows.indices) onRowClick?.invoke(row, progAt(row, motionX))
+        // Сначала отсекаем клики по панели описания и шапке: иначе отрицательная координата
+        // при делении на rowH округляется к нулю и срабатывает как клик по строке 0.
+        val y = motionY - infoH - headerH + scrollY
+        if (y >= 0f) {
+            val row = (y / rowH).toInt()
+            if (row in rows.indices) onRowClick?.invoke(row, progAt(row, motionX))
+        }
         return super.performClick()
     }
 

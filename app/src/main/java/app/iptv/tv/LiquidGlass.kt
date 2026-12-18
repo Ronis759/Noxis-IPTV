@@ -118,7 +118,7 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
             val host = w.decorView as ViewGroup
             val g = LiquidGlass(host)
             host.overlay.add(g)
-            host.viewTreeObserver.addOnPreDrawListener(g)
+            host.viewTreeObserver.also { g.observer = it; it.addOnPreDrawListener(g) }
             return g
         }
     }
@@ -143,6 +143,8 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
     private var pressTarget = 0f
 
     private var target: View? = null
+    private var observer: ViewTreeObserver? = null
+    private var disposed = false
     private var targetLeft = 0
     private var targetTop = 0
     private var cx = 0f
@@ -382,8 +384,24 @@ class LiquidGlass private constructor(private val host: ViewGroup) : View(host.c
         else stop()
     }
 
+    /** Снимает слушатель pre-draw: иначе ViewTreeObserver удерживает пластину и всё окно после пересоздания. */
+    private fun detachListener() {
+        observer?.let { if (it.isAlive) it.removeOnPreDrawListener(this) }
+        observer = null
+    }
+
+    /** Полностью отключить пластину: остановить анимацию, снять слушатель и убрать из наложения окна. */
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        stop()
+        detachListener()
+        runCatching { host.overlay.remove(this) }
+    }
+
     override fun onDetachedFromWindow() {
         stop()
+        detachListener()
         super.onDetachedFromWindow()
     }
 

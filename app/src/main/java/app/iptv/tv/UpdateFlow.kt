@@ -124,8 +124,12 @@ class UpdateFlow(
                 }
             } catch (e: Exception) {
                 status = L.f("ошибка проверки ({0}): ", stamp()) + Iptv.safeMsg(e)
-                if (alive()) onChange()
-                if (manual) a.runOnUiThread { toast(L.t("Не удалось проверить обновления: ") + Iptv.safeMsg(e)) }
+                // onChange и toast — только в UI-потоке и только пока экран жив
+                a.runOnUiThread {
+                    if (!alive()) return@runOnUiThread
+                    onChange()
+                    if (manual) toast(L.t("Не удалось проверить обновления: ") + Iptv.safeMsg(e))
+                }
             } finally {
                 busy = false
             }
@@ -134,6 +138,7 @@ class UpdateFlow(
 
     /** Предлагает установить найденное обновление (по значку в меню); если его нет — сначала проверка. */
     fun promptInstall() {
+        if (!alive()) return
         val i = available
         if (i == null) { check(true); return }
         synchronized(updateLock) {
@@ -147,6 +152,7 @@ class UpdateFlow(
     private fun closeInstallDialog() { synchronized(updateLock) { installPending = false } }
 
     private fun ask(info: Updater.Info, mine: Long) {
+        if (!alive()) { closeInstallDialog(); return }
         android.app.AlertDialog.Builder(a, R.style.GlassDialog)
             .setTitle(L.f("Доступна версия {0}", info.code))
             .setMessage(L.f("Установлена: {0}. Скачать и установить обновление?", mine))
@@ -168,7 +174,7 @@ class UpdateFlow(
                     if (err != null) toast(err)
                 }
             } catch (e: Exception) {
-                a.runOnUiThread { toast(L.t("Не удалось скачать обновление: ") + Iptv.safeMsg(e)) }
+                a.runOnUiThread { if (alive()) toast(L.t("Не удалось скачать обновление: ") + Iptv.safeMsg(e)) }
             }
         }.start()
     }

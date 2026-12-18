@@ -25,11 +25,27 @@ object Logos {
      * загружаются логотипы того, что сейчас на экране, а устаревшие запросы вытесняются.
      * Вытесненный логотип подгрузится снова, когда строка вернётся на экран (getView вызывает load).
      */
+    private class FetchTask(val url: String, val work: () -> Unit) : Runnable {
+        override fun run() = work()
+    }
+
+    /** URL, которые уже стоят в очереди или загружаются: защита от дублей при каждой перерисовке сетки. */
+    private val loading = HashSet<String>()
+    private fun beginLoad(url: String): Boolean = synchronized(loading) { loading.add(url) }
+    private fun endLoad(url: String) { synchronized(loading) { loading.remove(url) } }
+
     private val queue = object : LinkedBlockingDeque<Runnable>(48) {
         override fun offer(e: Runnable): Boolean = offerFirst(e)
     }
     private val pool = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, queue, RejectedExecutionHandler { r, ex ->
-        if (!ex.isShutdown) { queue.pollLast(); queue.offerFirst(r) }
+        if (!ex.isShutdown) {
+            val dropped = queue.pollLast()
+            // Вытесненная задача не выполнится — снимаем её URL с учёта, иначе логотип не запросится снова.
+            if (dropped is FetchTask) endLoad(dropped.url)
+            if (!queue.offerFirst(r) && r is FetchTask) endLoad(r.url)
+        } else if (r is FetchTask) {
+            endLoad(r.url)
+        }
     })
 
     private fun isBad(url: String): Boolean = synchronized(bad) {
@@ -92,7 +108,8 @@ object Logos {
     fun bitmap(url: String, onReady: () -> Unit): Bitmap? {
         if (url.isEmpty() || isBad(url)) return null
         cache.get(url)?.let { return it }
-        pool.execute {
+        if (!beginLoad(url)) return null
+        val task = FetchTask(url) {
             try {
                 val b = Iptv.http(url, false, Iptv.MAX_LOGO)
                 val o = BitmapFactory.Options()
@@ -105,7 +122,14 @@ object Logos {
                 if (bm == null) markBad(url, true) else { cache.put(url, bm); ui.post(onReady) }
             } catch (e: Throwable) {
                 markBad(url, e is HttpCodeException && (e.code == 404 || e.code == 410) || e is TooBigException)
+            } finally {
+                endLoad(url)
             }
+        }
+        try {
+            pool.execute(task)
+        } catch (e: Throwable) {
+            endLoad(url)
         }
         return null
     }

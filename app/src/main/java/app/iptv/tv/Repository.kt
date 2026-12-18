@@ -101,6 +101,7 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
             val resultMap = HashMap<String, List<Prog>>()
             val resultEids = HashMap<Channel, String>()
             var anyPublished = false
+            var lastError: Throwable? = null
 
             for (src in all) {
                 val eu = src.url
@@ -124,7 +125,10 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
                     }
                     resultMap.putAll(map)
                     val matched = resultEids.values.count { id -> id.isNotEmpty() && resultMap.containsKey(id) }
-                    l.onEpg(all.flatMap { s -> s.chans }.map { resultEids[it] ?: "" }, resultMap, matched)
+                    // Снимок карты: после возврата из onEpg фоновый поток продолжит менять resultMap,
+                    // а UI-поток сохраняет переданную ссылку и читает её при отрисовке.
+                    val snapshot = HashMap(resultMap)
+                    l.onEpg(all.flatMap { s -> s.chans }.map { resultEids[it] ?: "" }, snapshot, matched)
                     return m
                 }
                 fun parseAndPublish(): Int {
@@ -171,12 +175,13 @@ class Repository(private val ctx: Context, private val prefs: SharedPreferences)
                     if (m <= 0 && !downloaded) { try { Iptv.download(eu, ef); downloaded = true; m = parseAndPublish(); if (m > 0) anyPublished = true } catch (ex: Exception) { if (m < 0) throw ex } }
                 } catch (ex: Exception) {
                     // Один недоступный источник не должен ронять программу остальных.
-                    if (!anyPublished && all.size == 1) l.onError(ex)
+                    // Ошибку покажем один раз после цикла, если программу так и не удалось получить.
+                    lastError = ex
                 }
             }
             // «адрес не указан» — только если адресов действительно нет. Если адрес был,
             // но программа не загрузилась/не совпала — это уже ошибка загрузки, а не отсутствие адреса.
-            if (!anyPublished && !haveData) l.onError(IOException(L.t("не удалось загрузить программу передач")))
+            if (!anyPublished && !haveData) l.onError(lastError ?: IOException(L.t("не удалось загрузить программу передач")))
         }
     }
 
