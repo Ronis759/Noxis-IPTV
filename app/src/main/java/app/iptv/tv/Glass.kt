@@ -153,13 +153,13 @@ private class FrostDrawable(private val host: android.view.View, private val vei
         path.addRoundRect(R, radius, radius, Path.Direction.CW)
         val sc = c.save()
         c.clipPath(path)
-        val bm = Backdrop.videoSoft
-        if (bm != null && Backdrop.videoW > 0 && Backdrop.videoH > 0) {
+        val fr = Backdrop.videoFrame
+        if (fr != null && fr.w > 0 && fr.h > 0) {
             host.getLocationInWindow(at)
             // кадр рисуем так, чтобы под стеклом был свой участок экрана, а не сжатый целиком
             c.save()
             c.translate(-at[0].toFloat(), -at[1].toFloat())
-            c.drawBitmap(bm, null, RectF(0f, 0f, Backdrop.videoW.toFloat(), Backdrop.videoH.toFloat()), bp)
+            c.drawBitmap(fr.bitmap, null, RectF(0f, 0f, fr.w.toFloat(), fr.h.toFloat()), bp)
             c.restore()
         }
         p.shader = null; p.color = veil
@@ -200,11 +200,9 @@ private class FrostDrawable(private val host: android.view.View, private val vei
  * или снимок экрана под окном ([capture], для диалогов).
  */
 object Backdrop {
-    /** Размытый кадр видео и размер экрана, к которому он относится. */
-    @Volatile var videoSoft: Bitmap? = null
-    var videoW = 0
-        private set
-    var videoH = 0
+    /** Размытый кадр видео и размер экрана, к которому он относится: публикуем одним неизменяемым объектом. */
+    class VideoFrame(val bitmap: Bitmap, val w: Int, val h: Int)
+    @Volatile var videoFrame: VideoFrame? = null
         private set
     private var videoAt = 0L
     private var soft: Bitmap? = null
@@ -215,15 +213,13 @@ object Backdrop {
      */
     fun frostFrom(tv: android.view.TextureView, minMs: Long = 400) {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (videoSoft != null && now - videoAt < minMs) return
+        if (videoFrame != null && now - videoAt < minMs) return
         try {
             val w = tv.width
             val h = tv.height
             if (w <= 0 || h <= 0) return
             val b = tv.getBitmap(Math.max(8, w / 8), Math.max(8, h / 8)) ?: return
-            videoSoft = smooth(blur(b, 2))
-            videoW = w
-            videoH = h
+            videoFrame = VideoFrame(smooth(blur(b, 2)), w, h)
             videoAt = now
         } catch (e: Throwable) {
             // кадр мог не найтись (видео ещё не показывается) — остаётся прежний или пустой фон
@@ -232,7 +228,7 @@ object Backdrop {
 
     /** Убрать кадр видео (панель закрыта, видео пошло заново). */
     fun clearVideo() {
-        videoSoft = null
+        videoFrame = null
         videoAt = 0L
     }
 

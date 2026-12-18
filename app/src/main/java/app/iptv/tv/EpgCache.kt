@@ -38,6 +38,8 @@ object EpgCache {
      * не стирала программу. [src] — время изменения исходного файла.
      */
     fun save(cf: File, key: String, src: Long, chKeys: List<String>, eids: List<String>, map: Map<String, List<Prog>>) {
+        // Списки должны быть параллельными: иначе запись eids[i] упадёт посреди файла.
+        if (chKeys.size != eids.size) throw java.io.IOException("EPG cache: chKeys=${chKeys.size}, eids=${eids.size}")
         val titles = LinkedHashMap<String, Int>()
         val descs = LinkedHashMap<String, Int>()
         for (l in map.values) for (p in l) {
