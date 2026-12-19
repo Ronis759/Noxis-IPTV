@@ -1104,6 +1104,10 @@ class MainActivity : Activity() {
             }
             true
         }
+        chList.onFocusChangeListener = View.OnFocusChangeListener { _, has ->
+            // при входе в список каналов курсор всегда на текущем (играющем) канале
+            if (has) selectCurInChans()
+        }
         chList.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
             // Список мог обновиться между кликом и обработчиком — проверяем границы (в том числе pos >= 0).
             if (pos !in shown.indices) return@OnItemClickListener
@@ -1496,8 +1500,9 @@ class MainActivity : Activity() {
             })
             (if (g == G_FAV) railFav else if (g == G_HIST) railHist else railGrp).requestFocus()
         } else {
-            // при открытии группы выделение — на первом канале списка
-            chList.setSelection(0)
+            // выделение — на текущем канале, если он в этой группе, иначе на первом
+            val i = curInShown()
+            chList.setSelection(if (i >= 0) i else 0)
             chList.requestFocus()
         }
     }
@@ -2342,11 +2347,40 @@ class MainActivity : Activity() {
     }
 
     /* ---------- панели ---------- */
-    private fun openChans() {
+    /** Индекс текущего (играющего) канала в показанном списке или -1. */
+    private fun curInShown(): Int {
+        val c = cur ?: return -1
+        return shown.indexOfFirst { it === c || it.okey == c.okey }
+    }
+
+    /** Ставит выделение списка каналов на текущий канал, если он есть в показанном списке. */
+    private fun selectCurInChans(): Boolean {
+        if (findActive || moving) return false
+        val i = curInShown()
+        if (i < 0) return false
+        chList.setSelection(i)
+        // после возврата фокуса ListView может переставить выделение на прежнюю строку — повторяем после отрисовки
+        chList.post {
+            if (!chList.hasFocus() || findActive || moving) return@post
+            val j = curInShown()
+            if (j >= 0 && chList.selectedItemPosition != j) chList.setSelection(j)
+        }
+        return true
+    }
+
+    private fun openChans(syncCur: Boolean = true) {
+        renderChans()
+        // играющего канала нет в выбранной категории — показываем «Все каналы», чтобы курсор был на нём
+        // (при открытии поиска категорию не меняем: после закрытия поиска она должна вернуться прежней)
+        if (syncCur && !findActive && cur != null && curInShown() < 0 && grp != G_ALL &&
+            ordered().any { it === cur && !isHiddenChannel(it) }) {
+            grp = G_ALL
+            prefs.edit().putString("lgrp", G_ALL).apply()
+            renderChans()
+        }
         ad(grpList).active = grp
         val rows = groupRows()
         ad(grpList).set(rows)
-        renderChans()
         showPanel(chPanel)
         setRailHint(null)
         if (!findActive && openMode() == "groups") {
@@ -2354,9 +2388,11 @@ class MainActivity : Activity() {
             setGroupsOpen(true)
             grpList.setSelection(rows.indexOfFirst { it.key == grp }.coerceAtLeast(0))
             grpList.requestFocus()
+            selectCurInChans()   // курсор в списке каналов (после сворачивания групп) — на текущем
         } else {
             setGroupsOpen(false)   // группы свёрнуты: разворачиваются значком ☰
-            chList.setSelection(shown.indexOfFirst { it === cur }.coerceAtLeast(0))
+            val i = curInShown()
+            chList.setSelection(if (i >= 0) i else 0)
             chList.requestFocus()
         }
         refreshRail()
@@ -3164,7 +3200,7 @@ class MainActivity : Activity() {
 
     private fun openFind() {
         if (chans.isEmpty()) { toast(L.t("Сначала загрузите плейлист")); return }
-        if (chPanel.visibility != View.VISIBLE) openChans()
+        if (chPanel.visibility != View.VISIBLE) openChans(syncCur = false)
         if (!findActive) {
             findPrevGrp = grp
             findPrevGroups = groupsOpen
@@ -3195,7 +3231,11 @@ class MainActivity : Activity() {
         renderChans()
         setGroupsOpen(findPrevGroups)
         refreshTitle()
-        if (findPrevGroups) grpList.requestFocus() else chList.requestFocus()
+        if (findPrevGroups) grpList.requestFocus() else {
+            val i = curInShown()
+            chList.setSelection(if (i >= 0) i else 0)
+            chList.requestFocus()
+        }
     }
 
     /** Сбрасывает режим поиска, не трогая список: нужен после выбора канала, когда панель уже закрывается. */
@@ -6328,7 +6368,11 @@ class MainActivity : Activity() {
                 // BACK обрабатываем только на отпускание (иначе ACTION_UP после скрытия панели закрыл бы и список каналов), ← — на нажатие
                 val fire = if (k == KeyEvent.KEYCODE_BACK) e.action == KeyEvent.ACTION_UP
                 else e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0
-                if (fire) { arPanel.visibility = View.GONE; chList.requestFocus() }
+                if (fire) {
+                    arPanel.visibility = View.GONE
+                    selectCurInChans()
+                    chList.requestFocus()
+                }
                 return true
             }
             if (moving) {
@@ -6384,7 +6428,7 @@ class MainActivity : Activity() {
                     when {
                         setup.visibility == View.VISIBLE -> closeSetup()
                         // первый «Назад» сворачивает список групп, второй закрывает панель
-                        chPanel.visibility == View.VISIBLE && groupsOpen -> { setGroupsOpen(false); chList.requestFocus() }
+                        chPanel.visibility == View.VISIBLE && groupsOpen -> { setGroupsOpen(false); selectCurInChans(); chList.requestFocus() }
                         else -> closePanels()
                     }
                 }
