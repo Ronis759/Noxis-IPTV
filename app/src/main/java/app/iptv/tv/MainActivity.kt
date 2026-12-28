@@ -129,6 +129,7 @@ class MainActivity : Activity() {
         }
     }
     private var lastHoldSeek = 0L
+    private var lastOsdSeekAt = 0L
     private lateinit var toastTv: TextView
     private lateinit var chPanel: LinearLayout
     private lateinit var arPanel: LinearLayout
@@ -409,8 +410,8 @@ class MainActivity : Activity() {
     private var osdProg: Prog? = null                // передача, показанная в развёрнутой панели (листается ◄ ►)
     private var osdNoArchHint = false                // подсказка «архива нет» уже показана в этой панели
     private var osdAnim: android.animation.ValueAnimator? = null   // анимация разворота/сворачивания плашки
-    private var okHoldFired = false                  // долгое OK в архиве уже сработало (развернуло панель)
-    private var osdIgnoreOkUp = false                // отпускание OK, которым открыли панель, не закрывает её
+    private var osdOkDown = false                    // OK удерживается при видимом OSD (ждём долгое нажатие)
+    private var osdOkLongFired = false               // долгое OK в OSD уже сработало — фокус ушёл на кнопки
     private val DIM_MIN = 30
     private val EPG_CHECK_MS = 30 * 60 * 1000L   // как часто проверять, не пора ли тихо обновить программу
     private var panelDim = 95   // непрозрачность подложки панелей (списки каналов, телепрограмма, группы, серверы), %
@@ -431,12 +432,19 @@ class MainActivity : Activity() {
         override fun run() { if (hudBox.visibility == View.VISIBLE && arch != null) { updateHudProgress(); ui.postDelayed(this, 500) } }
     }
     private val hideHud = Runnable {
-        // кнопки дорожек скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
-        if (::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
+        // полоса и кнопки скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
+        releaseHudFocus()
         hudBox.visibility = View.GONE; updateClock()
     }
-    /** Долгое OK в архиве: через ≈0,5 с удержания открывает панель с описанием передачи. */
-    private val okHold = Runnable { okHoldFired = true; expandOsd() }
+    /** Долгое OK при видимом OSD: через ≈0,5 с удержания фокус переходит на кнопку «ⓘ Описание». */
+    private val osdOkHold = Runnable {
+        if (!osdOkDown || osdOkLongFired) return@Runnable
+        if (hudBox.visibility != View.VISIBLE || osdBig || panelOpen() || appDlg != null) return@Runnable
+        osdOkDown = false
+        osdOkLongFired = true
+        keepHudAlive()
+        focusHudDesc()
+    }
     // Кружок буферизации: при переключении канала поток ещё ни разу не играл — ждём 3 с,
     // при подвисании во время просмотра — 2 с. Обычная задержка старта IPTV-потока остаётся незамеченной.
     private val bufDelayFresh = 3000L
@@ -771,7 +779,7 @@ class MainActivity : Activity() {
                 val fill = (0x2A shl 24) or 0xFFFFFF
                 val hot = (0x45 shl 24) or 0xFFFFFF
                 background = Glass.bg(fill, hot, 7f)
-                // По умолчанию не фокусируем: фокус ставится по кнопке ► (см. focusHudDesc)
+                // По умолчанию не фокусируем: фокус ставится долгим OK из полосы прогресса (см. osdOkHold)
                 isFocusable = false
                 isClickable = true
                 contentDescription = desc
@@ -815,6 +823,10 @@ class MainActivity : Activity() {
             max = 1000; visibility = View.GONE
             progressTintList = ColorStateList.valueOf(Theme.accent)
             progressBackgroundTintList = ColorStateList.valueOf(Theme.stroke)
+            // полоса — основной элемент фокуса в OSD; подсветка фокуса меняет цвет и толщину
+            isFocusable = true
+            isFocusableInTouchMode = true
+            onFocusChangeListener = View.OnFocusChangeListener { _, has -> styleHudBar(has) }
         }
         // описание передачи показывается не в плашке, а в отдельной панели над ней
         val hudCol = LinearLayout(this).apply {
@@ -917,7 +929,11 @@ class MainActivity : Activity() {
     private fun showSeek() {
         if (arch == null) return
         seekBox.visibility = View.GONE
-        hud()
+        if (hudBox.visibility == View.VISIBLE && !osdBig) {
+            // плашка уже на экране — обновляем содержимое и продлеваем показ, не сбрасывая фокус
+            fillHud()
+            keepHudAlive()
+        } else hud()
     }
 
     /** Полоса инфобара в архиве: позиция воспроизведения в передаче и время «позиция / длительность». */
@@ -957,10 +973,38 @@ class MainActivity : Activity() {
     /** Долгое ←: в прямом эфире включает текущую передачу из архива чуть раньше «сейчас»; в архиве — перематывает на 30 с назад. false — перематывать нечего (нет программы). */
     private fun rewindProg(): Boolean {
         if (arch != null) { seekArch(-30000); return true }
-        val p = cur?.let { nowProg(it) } ?: return false
+        val c = cur ?: return false
+        val p = nowProg(c) ?: return false
         if (p.e <= p.s) return false
+        // без архива перематывать нечего — иначе playArch упал бы на пустом списке кандидатов
+        if (Iptv.arcCandidates(c, p.s, p.e, ctype).isEmpty()) return false
         rewindLive(p)
         return true
+    }
+
+    /**
+     * Шаг перемотки с полосы OSD: [dir] -1 — назад, +1 — вперёд.
+     * Короткое нажатие — 30 с; при удержании (повторные события) шаг растёт: 30 → 60 → 120 с.
+     * В прямом эфире ← включает архив текущей передачи с позиции «сейчас − 30 с», → ничего не делает.
+     */
+    private fun osdSeek(dir: Int, e: KeyEvent) {
+        keepHudAlive()
+        val nowT = android.os.SystemClock.uptimeMillis()
+        // повторы удержания — не чаще раза в 250 мс; первый шаг входа в архив тоже отмечаем,
+        // иначе первый повтор сразу после переключения на архив шагнул бы ещё на 30 с
+        if (e.repeatCount > 0 && nowT - lastOsdSeekAt < 250) return
+        lastOsdSeekAt = nowT
+        if (arch == null) {
+            if (dir < 0 && !rewindProg()) toast(L.t("Архив этой передачи недоступен"))
+            return
+        }
+        val hold = e.eventTime - e.downTime
+        val sec = when {
+            e.repeatCount == 0 || hold < 1500 -> 30L
+            hold < 3500 -> 60L
+            else -> 120L
+        }
+        seekArch(dir * sec * 1000L)
     }
 
     private fun buildToast() {
@@ -2089,6 +2133,9 @@ class MainActivity : Activity() {
 
     private fun showPanel(p: View?) {
         frostFrame()
+        // панель перекрывает инфобар: снимаем с него фокус и таймер скрытия
+        ui.removeCallbacks(hideHud)
+        releaseHudFocus()
         val wasVisible = p != null && p.visibility == View.VISIBLE
         chPanel.visibility = View.GONE; arPanel.visibility = View.GONE; setup.visibility = View.GONE
         hudBox.visibility = View.GONE
@@ -2168,23 +2215,80 @@ class MainActivity : Activity() {
         updateHudTrackButtons()
     }
 
-    /** Фокус на «Описание» ставим по повторному OK или кнопке ►: временно включаем фокусируемость. */
+    /** Подсветка полосы прогресса в фокусе: ярче, толще — видно, что ←/→ перематывают. */
+    private fun styleHudBar(focused: Boolean) {
+        if (!::hudBar.isInitialized) return
+        hudBar.progressTintList = ColorStateList.valueOf(if (focused) Color.WHITE else Theme.accent)
+        hudBar.progressBackgroundTintList = ColorStateList.valueOf(if (focused) 0x80FFFFFF.toInt() else Theme.stroke)
+        hudBar.scaleY = if (focused) 2.2f else 1f
+    }
+
+    /** Продлевает показ инфобара (по умолчанию 8 с) — пока пользователь перематывает или ходит по кнопкам. */
+    private fun keepHudAlive(ms: Long = 8000L) {
+        if (!::hudBox.isInitialized || hudBox.visibility != View.VISIBLE) return
+        ui.removeCallbacks(hideHud)
+        ui.postDelayed(hideHud, ms)
+    }
+
+    /** Снимает фокус с полосы и кнопок OSD (не скрывая саму плашку). */
+    private fun releaseHudFocus() {
+        ui.removeCallbacks(osdOkHold)
+        osdOkDown = false; osdOkLongFired = false
+        unfocusHudBadges()
+        if (::hudBar.isInitialized && hudBar.hasFocus()) hudBar.clearFocus()
+    }
+
+    /** Фокус на полосу прогресса OSD (по умолчанию — при каждом появлении плашки). */
+    private fun focusHudBar() {
+        if (!::hudBar.isInitialized || !::hudBox.isInitialized) return
+        if (hudBox.visibility != View.VISIBLE || osdBig || panelOpen() || appDlg != null) return
+        if (hudBar.visibility != View.VISIBLE) return
+        hudBar.isFocusable = true
+        hudBar.requestFocus()
+        // после layout/отрисовки ListView/плашки фокус могли перехватить — повторяем, если он всё ещё свободен
+        hudBar.post {
+            if (hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() && appDlg == null &&
+                hudBar.visibility == View.VISIBLE && !hudBar.hasFocus() && !hudBadgeFocused()) hudBar.requestFocus()
+        }
+    }
+
+    /** Фокус на кнопки HUD (ⓘ Описание / ♫ / EPG). */
+    private fun hudBadgeFocused(): Boolean =
+        ::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())
+
+    /** Возврат с кнопок HUD на полосу прогресса (плашка остаётся на экране). */
+    private fun backToHudBar() {
+        keepHudAlive()
+        unfocusHudBadges()
+        if (::hudBar.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && hudBar.visibility == View.VISIBLE) {
+            hudBar.requestFocus()
+            hudBar.post {
+                if (hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() && appDlg == null &&
+                    hudBar.visibility == View.VISIBLE && !hudBar.hasFocus() && !hudBadgeFocused()) hudBar.requestFocus()
+            }
+        }
+    }
+
+    /** Фокус на «Описание» ставим по долгому OK или кнопке ♫/SOUND. */
     private fun focusHudDesc() {
         if (!::btHudDesc.isInitialized) return
+        keepHudAlive()
         btHudDesc.isFocusable = true
         btHudDesc.requestFocus()
     }
 
-    /** Фокус на ♫ ставим только по кнопке ►: временно включаем фокусируемость. */
+    /** Фокус на ♫ ставим по кнопкам навигации HUD. */
     private fun focusHudAudio() {
         if (!::btHudAudio.isInitialized) return
+        keepHudAlive()
         btHudAudio.isFocusable = true
         btHudAudio.requestFocus()
     }
 
-    /** Фокус на EPG — только при переходе с ♫ кнопкой ►. */
+    /** Фокус на EPG — при переходе с ♫ кнопкой ►. */
     private fun focusHudEpg() {
         if (!::badgeEpg.isInitialized) return
+        keepHudAlive()
         badgeEpg.isFocusable = true
         badgeEpg.requestFocus()
     }
@@ -2192,12 +2296,10 @@ class MainActivity : Activity() {
     /** Снимаем фокус с активных значков и снова делаем их нефокусируемыми. */
     private fun unfocusHudBadges() {
         if (!::btHudDesc.isInitialized) return
-        if (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus()) {
-            currentFocus?.clearFocus()
-            btHudDesc.isFocusable = false
-            btHudAudio.isFocusable = false
-            badgeEpg.isFocusable = false
-        }
+        if (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus()) currentFocus?.clearFocus()
+        btHudDesc.isFocusable = false
+        btHudAudio.isFocusable = false
+        badgeEpg.isFocusable = false
     }
 
     /** Подпись активного значка ♫: выбранный язык звука. */
@@ -2283,15 +2385,15 @@ class MainActivity : Activity() {
     private fun hud() {
         if (cur == null) return
         if (osdBig) collapseOsd()   // сменили канал при открытой панели описания — закрываем её
-        // При открытии OSD фокуса на активных значках нет — он появится только по ►.
-        if (::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())) unfocusHudBadges()
+        releaseHudFocus()
         fillHud()
         frostFrame()
         hudBox.visibility = View.VISIBLE
-        ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
+        keepHudAlive(4500L)
         updateClock()
         ui.removeCallbacks(seekTick)
         if (arch != null) ui.postDelayed(seekTick, 500)
+        focusHudBar()   // при появлении OSD фокус всегда на полосе воспроизведения
     }
 
     /* ---------- панели ---------- */
@@ -2523,6 +2625,7 @@ class MainActivity : Activity() {
         Logos.load(arLogo, c.logo, true)
         arInfo.text = L.f("тип: {0}, дней: {1}", archType(c), if (c.days > 0) c.days else 7) + (if (c.days == 0 && c.ctype.isEmpty() && c.csrc.isEmpty()) L.t(", в плейлисте нет catchup") else "")
         if (keepChannels) {
+            ui.removeCallbacks(hideHud); releaseHudFocus()
             setGroupsOpen(false); hudBox.visibility = View.GONE; seekBox.visibility = View.GONE; frostFrame(); fitArchPanel()
             val wasVisible = arPanel.visibility == View.VISIBLE
             arPanel.visibility = View.VISIBLE
@@ -3543,7 +3646,7 @@ class MainActivity : Activity() {
     /** OK при просмотре: true — показать инфобар канала (повторное OK открывает список), false — сразу открыть список каналов. */
     private fun okInfo() = prefs.getString("okact", "info") != "list"
 
-    private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (повторное OK — фокус на описание)") else L.t("список каналов")
+    private fun okLabel() = L.t("OK при просмотре: ") + if (okInfo()) L.t("инфобар канала (долгое OK — фокус на кнопки)") else L.t("список каналов")
 
     /** Инфобар канала виден (в архиве — панель перемотки). */
     private fun osdVisible() = hudBox.visibility == View.VISIBLE || seekBox.visibility == View.VISIBLE || osdPanel.visibility == View.VISIBLE
@@ -3558,8 +3661,8 @@ class MainActivity : Activity() {
      * Плашка канала остаётся на месте. Открывается вторым OK в прямом эфире и долгим OK в архиве.
      */
     private fun expandOsd() {
-        // Открываем панель — снимаем фокус со значков инфобара, чтобы пластина не висела над панелью.
-        if (::btHudDesc.isInitialized) unfocusHudBadges()
+        // Открываем панель — снимаем фокус с полосы и значков инфобара, чтобы пластина не висела под панелью.
+        releaseHudFocus()
         val c = cur ?: return
         val p = arch ?: nowProg(c) ?: run {
             toast(L.t("Для текущего канала нет программы передач"))
@@ -3567,7 +3670,6 @@ class MainActivity : Activity() {
         }
         osdProg = p
         osdNoArchHint = false
-        osdIgnoreOkUp = okHoldFired   // открыли долгим OK — отпускание не должно сразу закрыть панель
         ui.removeCallbacks(hideHud)          // пока панель открыта, плашка сама не скрывается
         hudBox.visibility = View.VISIBLE     // плашка канала остаётся под панелью
         frostFrame()
@@ -3587,20 +3689,18 @@ class MainActivity : Activity() {
         animateOsd(0, target, wrap = false, hideAtEnd = false)
     }
 
-    /** Убирает панель описания — плашка канала остаётся и гаснет как обычно. */
+    /** Убирает панель описания — плашка остаётся, фокус возвращается на полосу прогресса. */
     private fun collapseOsd() {
         if (!osdBig) return
         osdBig = false
         osdProg = null
-        osdIgnoreOkUp = false
-        ui.removeCallbacks(okHold)
-        okHoldFired = false
         osdPanel.animate().cancel()
         osdPanel.animate().alpha(0f).setDuration(if (LiquidGlass.enabled) 160L else 0L).start()
         // панель убирается сразу из обработки нажатий — отпускание кнопки уже до неё не дойдёт
         animateOsd(osdPanel.height, 0, wrap = false, hideAtEnd = true)
-        ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 4500)
+        keepHudAlive(4500L)
         updateClock()
+        focusHudBar()
     }
 
     /** Мгновенно убирает панель описания без анимации. */
@@ -6420,9 +6520,13 @@ class MainActivity : Activity() {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) typeDigit(dg)
             return true
         }
-        // Активные значки в инфобаре: ⓘ Описание → ♫ → EPG.
-        // ◄/► двигают фокус по цепочке, OK активирует значок, «Назад» снимает фокус.
-        if (::btHudDesc.isInitialized && (btHudDesc.hasFocus() || btHudAudio.hasFocus() || badgeEpg.hasFocus())) {
+        // OSD (инфобар): по умолчанию фокус на полосе воспроизведения.
+        // На полосе: ◄/► — перемотка (короткое нажатие — шаг, удержание — с ускорением),
+        // долгое OK — фокус на кнопки ⓘ Описание → ♫ → EPG, короткое OK — пауза только в архиве.
+        val hudActive = ::hudBox.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() && appDlg == null
+        val osdOk = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER
+        // Фокус на кнопках инфобара: ◄/► водят по цепочке, OK нажимает, ↓ или «Назад» возвращают на полосу.
+        if (hudActive && hudBadgeFocused()) {
             when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
@@ -6442,51 +6546,68 @@ class MainActivity : Activity() {
                     }
                     return true
                 }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) backToHudBar()
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                        keepHudAlive()
                         (currentFocus as? android.widget.TextView)?.performClick()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_BACK -> {
+                    if (e.action == KeyEvent.ACTION_UP) backToHudBar()
+                    return true
+                }
+            }
+        }
+        // Фокус на полосе (или OSD виден, а полосы нет — нет программы передач): перемотка и долгое OK.
+        if (hudActive && ::hudBar.isInitialized && !hudBadgeFocused()) {
+            when {
+                k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) osdSeek(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, e)
+                    return true
+                }
+                osdOk -> {
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        if (e.repeatCount == 0 && !osdOkDown) {
+                            osdOkDown = true; osdOkLongFired = false
+                            keepHudAlive()
+                            ui.removeCallbacks(osdOkHold)
+                            ui.postDelayed(osdOkHold, 500)
+                        }
+                    } else if (e.action == KeyEvent.ACTION_UP) {
+                        ui.removeCallbacks(osdOkHold)
+                        val wasDown = osdOkDown; val long = osdOkLongFired
+                        osdOkDown = false; osdOkLongFired = false
+                        // короткое OK на полосе: в архиве — пауза/продолжить, в эфире — ничего
+                        if (wasDown && !long && arch != null) {
+                            player.playWhenReady = !player.playWhenReady
+                            showSeek()
+                        }
+                    }
+                    return true
+                }
+                k == KeyEvent.KEYCODE_BACK -> {
                     if (e.action == KeyEvent.ACTION_UP) {
-                        unfocusHudBadges()
-                        hud()   // фокус снят — плашка остаётся и гаснет как обычно
+                        ui.removeCallbacks(hideHud)
+                        hideHud.run()
                     }
                     return true
                 }
             }
         }
-        // При открытом OSD фокуса на значках нет; он появляется только по нажатию ► на пульте —
-        // ► входит в цепочку с первого значка «Описание».
-        if (::btHudDesc.isInitialized && hudBox.visibility == View.VISIBLE && !osdBig && !panelOpen() &&
-            k == KeyEvent.KEYCODE_DPAD_RIGHT && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
-            ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
-            focusHudDesc()
-            return true
-        }
         // открыта панель описания: ◄ ► листают архив, ▲▼ прокручивают описание, OK включает передачу, «Назад» закрывает
         if (osdBig) {
             val down = e.action == KeyEvent.ACTION_DOWN
             val okKey = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER
-            if (down && e.repeatCount == 0) {
-                // панель открыли долгим OK — его отпускание не должно сразу закрыть её
-                osdIgnoreOkUp = okKey && okHoldFired
-            }
             when {
                 k == KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) collapseOsd(); return true }
                 okKey -> {
                     if (down) {
-                        if (e.repeatCount == 0) {
-                            ui.removeCallbacks(okHold)
-                            okHoldFired = false
-                            okOsd()
-                        }
-                    } else {
-                        ui.removeCallbacks(okHold)
-                        // отпускание долгого OK панель не закрывает: она уже открыта этим нажатием
-                        if (osdIgnoreOkUp) osdIgnoreOkUp = false
-                        okHoldFired = false
+                        if (e.repeatCount == 0) okOsd()
                     }
                     return true
                 }
@@ -6514,23 +6635,6 @@ class MainActivity : Activity() {
             return true
         }
         if (k !in live) return super.dispatchKeyEvent(e)
-        // в архиве короткое OK — пауза, а долгое (≈0,5 с) — панель с описанием передачи
-        if (arch != null && KeyMap.normLong(k) == KeyEvent.KEYCODE_DPAD_CENTER) {
-            if (e.action == KeyEvent.ACTION_DOWN) {
-                if (e.repeatCount == 0 && !okHoldFired) {
-                    ui.removeCallbacks(okHold)
-                    ui.postDelayed(okHold, 500)
-                }
-                return true
-            }
-            if (e.action == KeyEvent.ACTION_UP) {
-                ui.removeCallbacks(okHold)
-                val fired = okHoldFired
-                okHoldFired = false
-                if (!fired) onLiveKey(k)
-                return true
-            }
-        }
         // Долгое нажатие (OK, ↑, ↓, →, ←): если на кнопку назначено долгое действие, короткое выполняется при отпускании,
         // долгое — после ≈0,5 с удержания. Без назначенного долгого действия кнопка работает сразу, как раньше.
         val nk = KeyMap.normLong(k)
@@ -6611,11 +6715,6 @@ class MainActivity : Activity() {
                 numBuf.isNotEmpty() -> commitNum()
                 arch != null -> { player.playWhenReady = !player.playWhenReady; showSeek() }
                 okInfo() && !osdVisible() -> showOsd()   // первое OK — инфобар канала (или перемотка в архиве)
-                hudBox.visibility == View.VISIBLE -> {    // повторное OK — фокус на значке «Описание»
-                    ui.removeCallbacks(hideHud); ui.postDelayed(hideHud, 8000)
-                    focusHudDesc()
-                }
-                osdVisible() -> expandOsd()
                 else -> openChans()
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> if (arch != null) seekArch(-30000) else openArch()
