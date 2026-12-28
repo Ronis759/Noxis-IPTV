@@ -45,7 +45,7 @@ object Updater {
     private const val MAX_APK = 200L * 1024 * 1024
     private const val MAX_SUM = 4L * 1024
 
-    /** Номер установленной сборки (versionCode = номер запуска GitHub Actions). */
+    /** Номер установленной сборки (versionCode = 1000 + номер запуска GitHub Actions). */
     fun installedCode(ctx: Context): Long =
         PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
 

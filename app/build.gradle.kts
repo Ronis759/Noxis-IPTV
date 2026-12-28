@@ -15,9 +15,10 @@ android {
         applicationId = "app.iptv.tv"
         minSdk = 21
         targetSdk = 35
-        // В GitHub Actions versionCode растёт с каждым запуском, локально = 111
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 200
-        versionName = "2.9.93"
+        // versionCode = 1000 + номер запуска GitHub Actions: растёт с каждым релизом и всегда
+        // больше локальных сборок (у них 200–999), иначе Android не ставит релиз поверх них
+        versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
+        versionName = "2.9.94"
         // Автообновление имеет смысл только у сборки, подписанной постоянным ключом (иначе Android не установит новую версию поверх)
         buildConfigField("boolean", "UPDATES_ENABLED", hasReleaseKey.toString())
     }
