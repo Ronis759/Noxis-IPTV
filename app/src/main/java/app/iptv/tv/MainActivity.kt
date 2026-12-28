@@ -50,8 +50,11 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -417,6 +420,9 @@ class MainActivity : Activity() {
     private var panelDim = 95   // непрозрачность подложки панелей (списки каналов, телепрограмма, группы, серверы), %
     private var triedHls = false
     private var ctype = "flussonic"
+    // Куда плеер реально перенаправили по редиректу (исходный адрес → конечный).
+    // Нужно для архива: балансировщик может отдавать прямой эфир, а архивные пути — только конечный сервер.
+    private val urlRedirects = java.util.concurrent.ConcurrentHashMap<String, String>()
     // автовосстановление потока
     private var retries = 0
     private var retryHls = false
@@ -555,6 +561,15 @@ class MainActivity : Activity() {
             prefs.edit().putString("gua", ua).apply()
             ui.post { if (Iptv.customUa.isEmpty()) httpFactory.setUserAgent(ua) }
         }
+        // Запоминаем конечный адрес после редиректов (его же используем для архива)
+        val trackedHttp = object : DataSource.Factory {
+            override fun createDataSource(): DataSource = RedirectTrackingDataSource(httpFactory.createDataSource()) { req, fin ->
+                if (fin != null && fin != req) {
+                    if (urlRedirects.size > 128) urlRedirects.clear()
+                    urlRedirects[req] = fin
+                }
+            }
+        }
         // DefaultDataSource поверх HTTP-фабрики: кроме http(s) работают udp://, rtp://, file:, content:
         // Сырой MPEG-TS (не HLS): без IDR-кадров и без разделителей access unit многие IPTV-потоки стартуют долго или с артефактами.
         // Эти флаги включают разбор таких потоков (на HLS-сегменты они не влияют — там свой экстрактор).
@@ -572,7 +587,7 @@ class MainActivity : Activity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setMediaCodecSelector(selector)
         player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory), extractors)).build()
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, trackedHttp), extractors)).build()
         playbackListener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 ui.removeCallbacks(stallRun)
@@ -615,6 +630,16 @@ class MainActivity : Activity() {
                     return
                 }
                 if ((arch == null || netErr) && scheduleRetry()) return
+                // Архив так и не открылся (все варианты ссылки вернули ошибку) — возвращаемся в прямой эфир
+                // с короткой подсказкой, а не оставляем чёрный экран.
+                if (arch != null) {
+                    val back = arcOwner ?: cur
+                    if (back != null) {
+                        playChan(back)
+                        toast(L.t("Архив этой передачи недоступен"))
+                        return
+                    }
+                }
                 toast(if (arch != null) L.f("Архив не воспроизводится (тип: {0}) — смените тип в настройках. ", archType()) + error.errorCodeName else L.t("Ошибка воспроизведения: ") + error.errorCodeName)
             }
         }
@@ -3628,13 +3653,28 @@ class MainActivity : Activity() {
         hud()
     }
 
+    /** Конечный адрес после редиректов для [u] (если плеер уже открывал его). */
+    private fun resolvedUrl(u: String): String? {
+        var x = urlRedirects[u] ?: return null
+        repeat(4) {
+            val n = urlRedirects[x] ?: return x
+            if (n == x) return x
+            x = n
+        }
+        return x
+    }
+
     /** [from] — с какой позиции (мс) начать; null — с запомненной. [announce] — показывать сообщение «Архив: …». */
     private fun playArch(p: Prog, from: Long? = null, announce: Boolean = true) {
         val c = cur ?: return
         saveArcPos()
         arch = p; arcOwner = c
         val pref = prefs.getInt("arcv_" + Iptv.hostOf(c.url), -1)
-        arcCands = Iptv.arcCandidates(c, p.s, p.e, ctype).sortedByDescending { it.first == pref }
+        val cands = Iptv.arcCandidates(c, p.s, p.e, ctype, resolvedUrl(c.url))
+        // Поток шёл через редирект: сначала пробуем архив на конечном сервере, а старую
+        // запомненную цифру для исходного адреса не применяем — она от нерабочего формата.
+        arcCands = if (cands.any { it.first >= 10 }) cands.sortedByDescending { it.first == pref && pref >= 10 }
+        else cands.sortedByDescending { it.first == pref }
         arcIdx = 0
         startPos = from ?: (resume[arcKey(c, p)] ?: 0L)
         startUrl(arcCands[0].second)
@@ -6773,4 +6813,23 @@ class MainActivity : Activity() {
         }
     }
 
+}
+
+/** Обёртка HTTP-источника: сообщает исходный адрес запроса и конечный адрес после редиректов. */
+private class RedirectTrackingDataSource(
+    private val up: DataSource,
+    private val onResolved: (String, String?) -> Unit
+) : DataSource {
+    override fun addTransferListener(transferListener: TransferListener) = up.addTransferListener(transferListener)
+    override fun open(dataSpec: DataSpec): Long {
+        val len = up.open(dataSpec)
+        val req = dataSpec.uri.toString()
+        val fin = up.uri?.toString()
+        if (fin != null && fin != req) onResolved(req, fin)
+        return len
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = up.read(buffer, offset, length)
+    override fun getUri(): Uri? = up.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = up.responseHeaders
+    override fun close() = up.close()
 }
