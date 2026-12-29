@@ -59,14 +59,17 @@ jobs:
             app/build/outputs/apk/release/app-release.apk.sha256
       - name: Версия из build.gradle.kts
         id: ver
-        run: echo "name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+          # code = versionCode релиза (1000 + номер запуска): в выражениях GitHub Actions нет арифметики, считаем в shell
+          echo "code=$((1000 + ${{ github.run_number }}))" >> "$GITHUB_OUTPUT"
       - name: Публикация релиза
         if: (github.event_name == 'push' && env.HAS_KEY == 'true') || (github.event_name == 'workflow_dispatch' && inputs.release)
         uses: softprops/action-gh-release@v2
         with:
           # тег = versionCode релиза (1000 + номер запуска): по числу из тега автообновление сравнивает сборки
-          tag_name: v${{ 1000 + github.run_number }}
-          name: ${{ steps.ver.outputs.name }} (сборка ${{ 1000 + github.run_number }})
+          tag_name: v${{ steps.ver.outputs.code }}
+          name: ${{ steps.ver.outputs.name }} (сборка ${{ steps.ver.outputs.code }})
           files: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
@@ -76,7 +79,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RELEASE_TAG: v${{ 1000 + github.run_number }}
+          RELEASE_TAG: v${{ steps.ver.outputs.code }}
         run: |
           if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
             echo "::warning::TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы — пост в канал не отправлен"
