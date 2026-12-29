@@ -126,8 +126,43 @@ ftp://bad | x
 
     @Test fun archive_candidates_are_deduplicated() {
         val l = Iptv.arcCandidates(ch("http://h/live/a/index.m3u8", "flussonic"), s, e, "flussonic")
-        assertEquals(listOf(0, 1, 2), l.map { it.first })   // формат index-… совпал с первым и убран
+        // HLS-варианты (index, video) идут раньше ?utc&lutc; index-… совпал с первым и убран
+        assertEquals(listOf(0, 2, 1), l.map { it.first })
         assertEquals(l.size, l.map { it.second }.distinct().size)
+    }
+
+    @Test fun archive_candidates_prefer_resolved_host_for_hls() {
+        val c = ch("http://balancer/live/a/video.m3u8?token=1", "flussonic")
+        val l = Iptv.arcCandidates(c, s, e, "flussonic", "http://cdn/live/a/video.m3u8?token=2")
+        assertEquals(listOf(10, 12, 0, 2, 1, 11), l.map { it.first })
+        assertEquals("http://cdn/live/a/index-$s-3600.m3u8?token=2", l[0].second)
+        assertEquals("http://cdn/live/a/video-$s-3600.m3u8?token=2", l[1].second)
+        // неперематываемый .ts — в самом конце
+        assertTrue(l.last().second.endsWith("timeshift_abs-$s.ts?token=2"))
+    }
+
+    @Test fun archive_end_guards_unfinished_tail() {
+        // прошедшая передача не обрезается
+        assertEquals(5000L, Iptv.archiveEnd(1000, 5000, 6000))
+        // идущая: конец окна — на 15 с раньше «сейчас»
+        assertEquals(2985L, Iptv.archiveEnd(1000, 5000, 3000))
+        // передача только началась: окно всё равно не пустое
+        assertEquals(1010L, Iptv.archiveEnd(1000, 5000, 1010))
+        assertEquals(1005L, Iptv.archiveEnd(1000, 5000, 1005))
+    }
+
+    @Test fun archive_candidates_for_running_program_end_before_now() {
+        val now = System.currentTimeMillis() / 1000
+        val st = now - 600
+        val en = now + 600
+        val c = ch("http://h/live/tok/rentvHD/video.m3u8", "flussonic")
+        val l = Iptv.arcCandidates(c, st, en, "flussonic")
+        val m = Regex("""index-(\d+)-(\d+)\.m3u8$""").find(l[0].second)!!
+        assertEquals(st.toString(), m.groupValues[1])
+        val dur = m.groupValues[2].toLong()
+        assertTrue("длительность окна $dur", dur in (600 - 17)..(600 - 13))
+        // ?utc&lutc тоже ограничен записанным окном, а не будущим концом передачи
+        assertTrue(l.first { it.first == 1 }.second.contains("lutc=${st + dur}"))
     }
 
     // ---------- кодировка и размер ----------

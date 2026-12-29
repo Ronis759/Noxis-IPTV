@@ -214,9 +214,11 @@ object Iptv {
         return u.substring(0, i + 3) + rest
     }
 
+    /** Заменяет все ссылки в произвольном тексте на «схема://хост». */
+    fun redactUrls(t: String): String = URL_IN_TEXT.replace(t) { redactUrl(it.value) }
+
     /** Текст ошибки для показа пользователю: все ссылки в нём заменены на «схема://хост». */
-    fun safeMsg(e: Throwable): String =
-        URL_IN_TEXT.replace(e.message ?: e.javaClass.simpleName) { redactUrl(it.value) }
+    fun safeMsg(e: Throwable): String = redactUrls(e.message ?: e.javaClass.simpleName)
 
     private val AT = Regex("([\\w-]+)=\"([^\"]*)\"")
     private fun attrs(s: String): Map<String, String> =
@@ -319,14 +321,32 @@ object Iptv {
     private val EXTINF_HEAD = Regex("""^#EXTINF:(?:[^,"]|"[^"]*")*,""")
     private val FILL = Regex("""\$?\{(\w+)\}""")
 
-    fun arcUrl(c: Channel, s: Long, e: Long, def: String): String {
-        val n = System.currentTimeMillis() / 1000
-        val d = e - s
+    /** Запас от «сейчас» для архива идущей передачи: последние сегменты ещё могут не быть записаны. */
+    const val ARCHIVE_TAIL_GUARD_SEC = 15L
+
+    /**
+     * Конец окна архива. Для прошедшей передачи — как есть, а для идущей — не позже «сейчас − 15 с»,
+     * чтобы в VOD-плейлист не попали ещё не записанные сегменты (плеер буферизует вперёд и падал на них).
+     */
+    fun archiveEnd(s: Long, e: Long, nowSec: Long): Long {
+        if (e <= nowSec) return e
+        val guarded = nowSec - ARCHIVE_TAIL_GUARD_SEC
+        return if (guarded > s) guarded else maxOf(s + 1, nowSec)
+    }
+
+    fun arcUrl(c: Channel, s: Long, e: Long, def: String): String =
+        arcUrlAt(c, s, e, def, System.currentTimeMillis() / 1000)
+
+    private fun arcUrlAt(c: Channel, s: Long, e: Long, def: String, n: Long): String {
+        val ee = archiveEnd(s, e, n)
+        val d = ee - s
+        // Для идущей передачи lutc/timestamp — тоже конец записанного окна, а не «сейчас»
+        val lutc = if (e > n) ee else n
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         cal.timeInMillis = s * 1000
         fun f(x: Int) = x.toString().padStart(2, '0')
         val v = mapOf(
-            "start" to "$s", "utc" to "$s", "end" to "$e", "lutc" to "$n", "timestamp" to "$n",
+            "start" to "$s", "utc" to "$s", "end" to "$ee", "lutc" to "$lutc", "timestamp" to "$lutc",
             "offset" to "${n - s}", "duration" to "$d",
             "Y" to "${cal.get(Calendar.YEAR)}", "m" to f(cal.get(Calendar.MONTH) + 1),
             "d" to f(cal.get(Calendar.DAY_OF_MONTH)), "H" to f(cal.get(Calendar.HOUR_OF_DAY)),
@@ -348,36 +368,56 @@ object Iptv {
             return if (p.contains("mpegts") || p.endsWith(".ts")) "$b/timeshift_abs-$s.ts$q"
             else "$b/index-$s-$d.m3u8$q"
         }
-        return url + (if (url.contains('?')) "&" else "?") + "utc=$s&lutc=$n"
+        return url + (if (url.contains('?')) "&" else "?") + "utc=$s&lutc=$lutc"
     }
 
     /**
-     * Варианты ссылки на архив в порядке попыток: сначала по правилам плейлиста/типа архива,
-     * затем типичные форматы Flussonic. Число — устойчивый номер формата (запоминается для сервера).
+     * Варианты ссылки на архив в порядке попыток:
+     * сначала перематываемые HLS-варианты (`index-…m3u8`, `video-…m3u8`, в т.ч. на конечном хосте после редиректа),
+     * затем `?utc=&lutc=` и в самом конце не перематываемый `timeshift_abs-…ts`.
+     * Правило из плейлиста (`catchup-source`) всегда первое.
+     * Число — устойчивый номер формата (запоминается для сервера).
      */
     fun arcCandidates(c: Channel, s: Long, e: Long, def: String, resolved: String? = null): List<Pair<Int, String>> {
         val n = System.currentTimeMillis() / 1000
-        val d = e - s
+        val ee = archiveEnd(s, e, n)
+        val d = ee - s
+        val lutc = if (e > n) ee else n
         val url = c.url
         val p = url.substringBefore('?')
         val q = if (url.contains('?')) "?" + url.substringAfter('?') else ""
         val b = p.substringBeforeLast('/')
+        val type = (c.ctype.ifEmpty { if (c.csrc.isNotEmpty()) "default" else def }).lowercase()
+        val flussonic = type.startsWith("flus") || type == "fs"
+        val primary = arcUrlAt(c, s, e, def, n)
+        val primaryIsTs = primary.substringBefore('?').endsWith(".ts", ignoreCase = true)
         val l = ArrayList<Pair<Int, String>>()
+        val addResolved = resolved != null && resolved != url
+        // Правило из плейлиста (catchup-source) — самое надёжное, пробуем первым
+        if (c.csrc.isNotEmpty()) l.add(0 to primary)
         // Если прямой поток перенаправили на другой адрес (балансировщик → сервер вещания),
         // архивные ссылки строим на конечном адресе: на балансировщике пути архива обычно 404.
-        if (resolved != null && resolved != url) {
-            val rp = resolved.substringBefore('?')
+        if (addResolved) {
+            val rp = resolved!!.substringBefore('?')
             val rq = if (resolved.contains('?')) "?" + resolved.substringAfter('?') else ""
             val rb = rp.substringBeforeLast('/')
             l.add(10 to "$rb/index-$s-$d.m3u8$rq")
-            l.add(11 to "$rb/timeshift_abs-$s.ts$rq")
             l.add(12 to "$rb/video-$s-$d.m3u8$rq")
         }
-        l.add(0 to arcUrl(c, s, e, def))
-        l.add(1 to url + (if (url.contains('?')) "&" else "?") + "utc=$s&lutc=$n")
+        // Основная ссылка по типу архива — первой, кроме Flussonic mpegts: там она .ts (не перематывается),
+        // поэтому её ставим в конец, а сначала пробуем HLS-архив того же сервера.
+        if (c.csrc.isEmpty() && !(flussonic && primaryIsTs)) l.add(0 to primary)
         l.add(2 to "$b/video-$s-$d.m3u8$q")
         l.add(3 to "$b/index-$s-$d.m3u8$q")
+        l.add(1 to url + (if (url.contains('?')) "&" else "?") + "utc=$s&lutc=$lutc")
+        if (addResolved) {
+            val rp = resolved!!.substringBefore('?')
+            val rq = if (resolved.contains('?')) "?" + resolved.substringAfter('?') else ""
+            val rb = rp.substringBeforeLast('/')
+            l.add(11 to "$rb/timeshift_abs-$s.ts$rq")
+        }
         if (p.contains("mpegts") || p.endsWith(".ts")) l.add(4 to "$b/timeshift_abs-$s.ts$q")
+        if (flussonic && primaryIsTs) l.add(0 to primary)
         return l.distinctBy { it.second }
     }
 
