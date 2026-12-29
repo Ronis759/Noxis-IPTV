@@ -390,6 +390,10 @@ class MainActivity : Activity() {
     private var lastUrl = ""
     private var arcCands: List<Pair<Int, String>> = emptyList()   // варианты ссылки на архив
     private var arcIdx = 0
+    private var diagArch = StringBuilder()   // тестовая диагностика запуска архива
+    private var archChecked = false          // текущий вариант архива уже проверен после READY
+    private var archPosFixed = false         // позицию уже поправляли через seekTo после READY
+    private var archOkIdx = -1               // вариант, который уже успешно открывался (не повторяем тост)
     private var guide: Channel? = null   // канал, чья телепрограмма открыта в панели архива
 
     /* ---------- телепрограмма всех каналов (сетка) ---------- */
@@ -624,9 +628,7 @@ class MainActivity : Activity() {
                     }
                     Player.STATE_READY -> {
                         readyMode = triedHls; retries = 0
-                        // запоминаем рабочий формат архива для этого сервера
-                        val cc = cur
-                        if (arch != null && cc != null && arcIdx in arcCands.indices) prefs.edit().putInt("arcv_" + Iptv.hostOf(cc.url), arcCands[arcIdx].first).apply()
+                        if (arch != null) checkArchiveReady()
                     }
                     // сервер закрыл соединение с прямым эфиром — переподключаемся
                     Player.STATE_ENDED -> if (arch == null) { if (lastUrl.isNotEmpty()) scheduleRetry() } else if (readyMode != null) archEnded()
@@ -635,40 +637,31 @@ class MainActivity : Activity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    // Для архива это значит, что вариант ссылки отдал live-плейлист, а не архив
+                    if (arch != null) { archiveFallback("вместо архива прямой эфир (BEHIND_LIVE_WINDOW)", error); return }
                     player.seekToDefaultPosition(); player.prepare(); return
                 }
-                // фолбэк на HLS только пока поток ни разу не заработал
-                if (readyMode == null && !triedHls && lastUrl.startsWith("http") && !lastUrl.contains(".m3u8")) { playUrl(lastUrl, true); return }
+                // фолбэк на HLS только для прямого эфира и пока поток ни разу не заработал
+                if (arch == null && readyMode == null && !triedHls && lastUrl.startsWith("http") && !lastUrl.contains(".m3u8")) {
+                    playUrl(lastUrl, true); return
+                }
                 // архив повторяем только при проблемах сети: ошибка адреса/типа сама не пройдёт
                 val netErr = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
-                // архив не открылся — пробуем следующий формат ссылки
-                if (arch != null && !netErr && arcIdx + 1 < arcCands.size) {
-                    arcIdx++
-                    ui.removeCallbacks(retryRun); retries = 0; readyMode = null
-                    toast(L.f("Архив: пробую другой формат ({0} из {1})…", arcIdx, arcCands.size - 1))
-                    playUrl(arcCands[arcIdx].second)
+                if (arch != null) {
+                    if (netErr && scheduleRetry()) return
+                    archiveFallback(error.errorCodeName, error)
                     return
                 }
-                if ((arch == null || netErr) && scheduleRetry()) return
-                // Архив так и не открылся (все варианты ссылки вернули ошибку) — возвращаемся в прямой эфир
-                // с короткой подсказкой, а не оставляем чёрный экран с окном ошибки.
-                if (arch != null) {
-                    val back = arcOwner ?: cur
-                    if (back != null) {
-                        playChan(back)
-                        toast(L.t("Архив этой передачи недоступен"))
-                        return
-                    }
-                }
+                if (scheduleRetry()) return
                 // Диагностика: пишем полную цепочку причин в Logcat и показываем в окне,
                 // чтобы можно было скопировать точный текст (toast обрезает длинные строки).
                 var cause: Throwable? = error
                 val chain = StringBuilder()
                 while (cause != null) {
                     if (chain.isNotEmpty()) chain.append("\n← ")
-                    chain.append(cause.javaClass.simpleName).append(": ").append(cause.message)
+                    chain.append(cause.javaClass.simpleName).append(": ").append(Iptv.redactUrls(cause.message ?: ""))
                     cause = cause.cause
                 }
                 android.util.Log.e("NoxisPlayback", "code=${error.errorCodeName} url=${Iptv.redactUrl(lastUrl)}\n$chain")
@@ -694,7 +687,7 @@ class MainActivity : Activity() {
                 if (diagEvents.length > 2000) diagEvents.delete(0, diagEvents.length - 2000)
             }
             override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
-                diagEvents.append("LOADERR ${mediaLoadData.dataType} ${error.javaClass.simpleName}: ${error.message}\n")
+                diagEvents.append("LOADERR ${mediaLoadData.dataType} ${error.javaClass.simpleName}: ${Iptv.redactUrls(error.message ?: "")}\n")
                 if (diagEvents.length > 2000) diagEvents.delete(0, diagEvents.length - 2000)
             }
             override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
@@ -1028,14 +1021,19 @@ class MainActivity : Activity() {
     private fun seekArch(d: Long) {
         val a = arch ?: return
         val total = (a.e - a.s) * 1000
+        val nowS = now()
+        // Для идущей передачи архив заканчивается чуть раньше «сейчас» (запас от ещё не записанных сегментов)
+        val playable = if (a.e > nowS) (Iptv.archiveEnd(a.s, a.e, nowS) - a.s) * 1000 else total
         // позиция неизвестна до prepare() (C.TIME_UNSET) — считаем от стартовой
         val from = if (player.currentPosition >= 0) player.currentPosition else startPos
-        val target = (from + d).coerceIn(0L, maxOf(0L, total - 1000))
-        // передача ещё идёт (перемотка прямого эфира назад): дошли до «сейчас» — возвращаемся в прямой эфир
-        if (d > 0 && a.e > now() && target >= (now() - a.s) * 1000 - 5000) {
+        val raw = from + d
+        // передача ещё идёт (перемотка прямого эфира): дошли до конца архива / до «сейчас» — возвращаемся в прямой эфир
+        if (d > 0 && a.e > nowS && (raw >= playable - 2000 || raw >= (nowS - a.s) * 1000 - 5000)) {
             val c = arcOwner ?: cur
             if (c != null) { playChan(c); toast(L.t("Прямой эфир")); return }
         }
+        val limit = maxOf(0L, minOf(total, playable) - 1000)
+        val target = raw.coerceIn(0L, limit)
         player.seekTo(target)
         showSeek()
     }
@@ -3662,6 +3660,7 @@ class MainActivity : Activity() {
     /* ---------- воспроизведение ---------- */
     private fun playUrl(url: String, hls: Boolean = false) {
         diagEvents.setLength(0)
+        archChecked = false; archPosFixed = false
         lastUrl = url; triedHls = hls
         val mi = MediaItem.Builder().setUri(url)
         // Явно помечаем HLS и по пути до '?' — иначе ссылка вида index.m3u8?token=… не распознаётся
@@ -3725,6 +3724,8 @@ class MainActivity : Activity() {
     private fun playArch(p: Prog, from: Long? = null, announce: Boolean = true) {
         val c = cur ?: return
         saveArcPos()
+        // при перезапуске той же идущей передачи (продление архивного окна) тост о формате не повторяем
+        if (arch?.s != p.s || arch?.e != p.e) archOkIdx = -1
         arch = p; arcOwner = c
         val pref = prefs.getInt("arcv_" + Iptv.hostOf(c.url), -1)
         val cands = Iptv.arcCandidates(c, p.s, p.e, ctype, resolvedUrl(c.url))
@@ -3734,9 +3735,108 @@ class MainActivity : Activity() {
         else cands.sortedByDescending { it.first == pref }
         arcIdx = 0
         startPos = from ?: (resume[arcKey(c, p)] ?: 0L)
+        // Тестовая диагностика запуска архива (показывается окном, если все варианты не сработали)
+        diagArch.setLength(0)
+        diagArch.append("Передача: ").append(hm(p.s)).append("–").append(hm(p.e)).append(" · ").append(p.title).append("\n")
+        diagArch.append("Архив: ").append(ctype).append(" · ctype=").append(c.ctype.ifEmpty { "-" })
+            .append(" · csrc=").append(if (c.csrc.isEmpty()) "-" else "да")
+            .append(" · сейчас ").append(hm(now())).append("\n")
+        diagArch.append("Старт: ").append(fmtT(startPos)).append(" · вариантов: ").append(arcCands.size).append("\n")
         startUrl(arcCands[0].second)
         hud()
         if (announce) toast(if (startPos > 0) L.f("Архив: продолжаю с {0} · {1}", fmtT(startPos), p.title) else L.t("Архив: ") + hm(p.s) + " " + p.title)
+    }
+
+    /**
+     * Проверка после READY в архиве: открылся ли действительно архив (VOD с перемоткой), а не прямой эфир,
+     * и та ли позиция. Если вариант отдал эфир — пробуем следующий; рабочий формат запоминаем только после проверки.
+     */
+    private fun checkArchiveReady() {
+        val a = arch ?: return
+        val c = arcOwner ?: cur ?: return
+        if (archChecked) return
+        archChecked = true
+        val live = player.isCurrentMediaItemLive
+        val seekable = player.isCurrentMediaItemSeekable
+        val dur = player.duration
+        val pos = player.currentPosition
+        val total = (a.e - a.s) * 1000
+        val fmt = arcCands.getOrNull(arcIdx)?.first ?: -1
+        diagArch.append("OK #").append(arcIdx + 1).append(" fmt=").append(fmt).append(" ")
+            .append(Iptv.diagUrl(lastUrl))
+            .append(" pos=").append(if (pos >= 0) fmtT(pos) else "?")
+            .append(" dur=").append(if (dur > 0) fmtT(dur) else "?")
+            .append(" live=").append(live).append(" seek=").append(seekable).append("\n")
+        // Live-плейлист (без ENDLIST) с коротким/неизвестным окном — это эфир, а не архив
+        if (total > 60000 && live && (dur <= 0 || dur < 120000)) {
+            archiveFallback("вместо архива прямой эфир (live=$live, dur=${if (dur > 0) fmtT(dur) else "?"})", null)
+            return
+        }
+        if (total > 60000 && !seekable && dur <= 0) {
+            archiveFallback("архив без перемотки (seek=false, dur=?)", null)
+            return
+        }
+        // Позиция могла не примениться (сервер отдал окно с другим началом) — один раз пробуем seekTo
+        if (startPos > 0 && pos >= 0 && kotlin.math.abs(pos - startPos) > 15000 && !archPosFixed) {
+            archPosFixed = true
+            diagArch.append("  позиция ").append(fmtT(pos)).append(" → seekTo ").append(fmtT(startPos)).append("\n")
+            player.seekTo(startPos)
+        }
+        prefs.edit().putInt("arcv_" + Iptv.hostOf(c.url), fmt).apply()
+        if (archOkIdx != arcIdx) {
+            archOkIdx = arcIdx
+            toast(L.f("Архив: формат {0} из {1}", arcIdx + 1, arcCands.size))
+        }
+    }
+
+    /**
+     * Вариант архива не подошёл: записываем причину в диагностику и пробуем следующий вариант ссылки.
+     * Если варианты кончились — возвращаемся в прямой эфир (в тестовой сборке — с окном диагностики).
+     */
+    private fun archiveFallback(reason: String, error: PlaybackException?) {
+        val fmt = arcCands.getOrNull(arcIdx)?.first ?: -1
+        val detail = StringBuilder(reason)
+        if (error != null) {
+            var cause: Throwable? = error
+            var first = true
+            while (cause != null) {
+                detail.append(if (first) ": " else " ← ").append(cause.javaClass.simpleName)
+                val m = Iptv.redactUrls(cause.message ?: "")
+                if (m.isNotEmpty()) detail.append(": ").append(m)
+                cause = cause.cause
+                first = false
+            }
+        }
+        diagArch.append("FAIL #").append(arcIdx + 1).append(" fmt=").append(fmt).append(" ")
+            .append(Iptv.diagUrl(lastUrl)).append(" → ").append(detail).append("\n")
+        android.util.Log.e("NoxisPlayback", "ARCHIVE FAIL ${arcIdx + 1}/${arcCands.size} fmt=$fmt url=${Iptv.redactUrl(lastUrl)}: $detail")
+        if (arcIdx + 1 < arcCands.size) {
+            arcIdx++
+            ui.removeCallbacks(retryRun); retries = 0; readyMode = null
+            toast(L.f("Архив: пробую другой формат ({0} из {1})…", arcIdx, arcCands.size - 1))
+            playUrl(arcCands[arcIdx].second)
+            return
+        }
+        val back = arcOwner ?: cur
+        val text = diagArch.toString()
+        if (back != null) {
+            playChan(back)
+            toast(L.t("Архив этой передачи недоступна"))
+            showArchiveDiag(text)
+        }
+    }
+
+    /** Окно «Диагностика архива» (тестовая сборка): все попытки запуска архива без токенов и путей-секретов. */
+    private fun showArchiveDiag(text: String) {
+        val v = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setTextIsSelectable(true)
+        }
+        val sc = ScrollView(this).apply { addView(v) }
+        showOverlayDialog(L.t("Диагностика архива"), sc, 0, false, 760, false, L.t("OK") to { closeAppDlg() })
     }
 
     /** Листать ↑/↓ по списку, выбранному в панели (группа / избранное)? По умолчанию — да; иначе по всем каналам. */
@@ -5572,11 +5672,23 @@ class MainActivity : Activity() {
     /** Архивная передача закончилась: включаем следующую из программы, а если её нет (или она ещё не вышла) — прямой эфир. */
     private fun archEnded() {
         val a = arch ?: return
-        val c = cur ?: return
-        val eid = c.eid   // eid может обновиться в фоне — фиксируем копию
+        val cam = arcOwner ?: cur ?: return
+        val n = now()
+        // Идущая передача: наше архивное окно заканчивается запасом до «сейчас», поэтому при достижении
+        // конца перезапускаем его с новой (уже записанной) границей и продолжаем с того же места,
+        // а не выбрасываем в эфир.
+        if (a.e > n) {
+            val playable = (Iptv.archiveEnd(a.s, a.e, n) - a.s) * 1000
+            val pos = player.currentPosition
+            val from = if (pos >= 0 && pos < playable - 500) pos else maxOf(0L, playable - 1000)
+            playArch(a, from = from, announce = false)
+            showSeek()
+            return
+        }
+        val eid = cam.eid   // eid может обновиться в фоне — фиксируем копию
         val nx = epg[eid]?.firstOrNull { it.s >= a.e }
-        if (nx != null && nx.s < now()) playArch(nx)
-        else { playChan(c); toast(L.t("Архив закончился — прямой эфир")) }
+        if (nx != null && nx.s < n) playArch(nx)
+        else { playChan(cam); toast(L.t("Архив закончился — прямой эфир")) }
     }
 
     /** «О программе»: версия, описание, изменения в текущей версии, разработчик. */
