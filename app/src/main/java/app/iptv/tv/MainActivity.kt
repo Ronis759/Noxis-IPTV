@@ -740,6 +740,8 @@ class MainActivity : Activity() {
         categories = ChannelCategories(loadCategories()) { saveCategories(it) }
         hiddenGroups = PrefSet(prefs.getStringSet("hg", emptySet()) ?: emptySet()) { prefs.edit().putStringSet("hg", HashSet(it)).commit() }
         reminders = Reminders.decode(prefs.getString("rem", "") ?: "")
+        // Встроенные адреса программ (url-tvg) из плейлистов, сохранённые с прошлой загрузки
+        plEpgBySrc = readPlEpgMap()
 
         buildHud(); buildOsdPanel(); buildSeek(); buildPanels(); buildSetup(); buildToast(); applyFont()
         glassPlate = LiquidGlass.watch(window)   // «жидкое стекло» tvOS: пластина перелетает за выделением
@@ -1659,7 +1661,7 @@ class MainActivity : Activity() {
         }
 
         etPl = field("http://…/playlist.m3u")
-        etEpg = field(L.t("пусто = адрес из плейлиста (url-tvg)"))
+        etEpg = field(L.t("пусто = встроенный по умолчанию (epgx.net)"))
 
         // ----- Источник -----
         tvSrv = small(tvButton("")).apply {
@@ -2931,11 +2933,11 @@ class MainActivity : Activity() {
         // Раньше поле EPG оставалось пустым после запуска (или подставлялось из плейлиста),
         // а закрытие настроек записывало его обратно — адрес программы терялся.
         rebuildEpgFields()
-        // Адрес телепрограммы берём из добавленных плейлистов (или общую ссылку,
-        // если ни у одного плейлиста своего адреса нет). Сохранённое значение из prefs
-        // остаётся запасным — на случай, если плейлистов ещё нет.
+        // В поле — только общий запасной адрес (для плейлистов без встроенной программы).
+        // Встроенные url-tvg из плейлистов показываются в подменю «Телепрограммы из плейлистов»
+        // и сюда не подставляются, чтобы не превращаться в общий адрес.
         val savedEpg = (prefs.getString("epg", "") ?: "").trim()
-        etEpg.setText(if (allPlaylists().isNotEmpty()) epgFromPlaylists() else savedEpg.ifEmpty { epgFromPlaylists() })
+        etEpg.setText(savedEpg)
         tvSrv.text = srvLabel()
         tvLink.text = if (prefs.getString("devlinked", "")?.isNotEmpty() == true)
             L.t("Подключено к сайту — плейлистами можно управлять в браузере")
@@ -4944,11 +4946,11 @@ class MainActivity : Activity() {
      * Имя берём через [sourceName], чтобы на сайт попадало и своё имя плейлиста.
      */
     private fun linkedItems(): List<DeviceLink.Item> {
-        // В приложении адрес программы общий (Настройки → Телепрограмма), на сайте — у плейлиста.
-        val globalEpg = (prefs.getString("epg", "") ?: "").trim()
+        // На сайт отдаём только собственный (ручной) адрес плейлиста. Общий адрес сюда не подставляем:
+        // иначе при возврате с сайта он оказывался в слоте плейлиста и перебивал встроенный url-tvg.
         return savedPlaylists().filter { DeviceLink.validUrl(it.pl) }.distinctBy { it.pl }
             .take(DeviceLink.MAX_ITEMS)
-            .map { DeviceLink.Item(sourceName(it.pl), it.pl, it.epg.ifBlank { globalEpg }) }
+            .map { DeviceLink.Item(sourceName(it.pl), it.pl, it.epg.trim()) }
     }
 
     /** Имя телевизора на сайте: производитель и модель, например «Xiaomi Mi Box S». */
@@ -5521,8 +5523,8 @@ class MainActivity : Activity() {
 
         // Общий адрес-запасной в том же поле etEpg, что использовалось раньше,
         // чтобы старые вызовы (applySource/persistSetup) продолжили работать без изменений.
-        // Часовой пояс настраивается в подменю «Телепрограммы из плейлистов».
-        epgBox.addView(label(L.t("Ссылка XMLTV (из плейлистов или общая, если у плейлиста не указана)")))
+        // У плейлистов со встроенной программой (url-tvg) используется она, а это поле — для остальных.
+        epgBox.addView(label(L.t("Общий адрес XMLTV (для плейлистов без встроенного; пусто — epgx.net)")))
         epgBox.addView(etEpg)
         // Статус загрузки — сразу под полем адреса, чтобы он был виден без прокрутки.
         epgBox.addView(tvStat)
@@ -5541,15 +5543,28 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Адреса телепрограммы из добавленных плейлистов (через запятую).
-     * Если ни у одного плейлиста адреса нет — общая ссылка https://epgx.net/epg.xml.gz.
-     */
-    private fun epgFromPlaylists(): String {
-        val urls = allPlaylists().map { it.epg.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-        return if (urls.isNotEmpty()) urls.joinToString(",") else DEFAULT_EPG
+    /** Сохранённые встроенные адреса программ (url-tvg) из плейлистов: строки «ключ<TAB>адрес». */
+    private fun readPlEpgMap(): Map<String, String> {
+        val m = HashMap<String, String>()
+        (prefs.getString("plepg", "") ?: "").split("\n").forEach { line ->
+            val p = line.split("\t")
+            if (p.size >= 2 && p[0].isNotBlank() && p[1].isNotBlank()) m[p[0].trim()] = p[1].trim()
+        }
+        return m
+    }
+
+    /** Запоминает встроенные адреса программ по ключам плейлистов (в памяти и в настройках — переживают перезапуск). */
+    private fun savePlEpgMap(m: Map<String, String>) {
+        val clean = LinkedHashMap<String, String>()
+        m.forEach { (k, v) ->
+            val u = v.trim()
+            if (k.isNotBlank() && u.isNotEmpty()) clean[k] = u
+        }
+        plEpgBySrc = clean
+        val text = clean.entries.joinToString("\n") { (k, v) ->
+            k.replace("\n", " ").replace("\t", " ") + "\t" + v.replace("\n", " ").replace("\t", " ")
+        }
+        prefs.edit().putString("plepg", text).apply()
     }
 
     /** Подпись кнопки подменю EPG плейлистов с текущим количеством плейлистов. */
@@ -5594,9 +5609,22 @@ class MainActivity : Activity() {
                 textSize = 14f; setTextColor(Theme.gray); setPadding(dp(4), dp(16), dp(4), dp(16))
             })
         }
+        val builtIn = plEpgBySrc.ifEmpty { readPlEpgMap() }
+        val globalEpg = (prefs.getString("epg", "") ?: "").trim()
         plist.forEach { srv ->
             box.addView(label(L.f("Плейлист: {0}", srv.name.ifBlank { sourceName(srv.pl) })))
-            val urlEt = epgField(srv.epg.trim(), L.t("адрес XMLTV (пусто = общая ссылка)"), false)
+            val built = EpgPlan.builtIn(builtIn[srv.pl])
+            box.addView(TextView(this).apply {
+                text = if (built.isNotEmpty()) L.f("Встроенная из плейлиста: {0}", built)
+                       else L.t("Встроенной программы в плейлисте нет")
+                textSize = 12f; setTextColor(Theme.accent); setPadding(dp(2), 0, dp(2), dp(4))
+            })
+            val urlHint = if (built.isNotEmpty()) L.t("не используется: встроенная из плейлиста главнее")
+                         else L.t("свой адрес XMLTV (пусто = общая)")
+            // Старый общий/встроенный адрес, случайно попавший в слот плейлиста, не показываем как ручной
+            val old = srv.epg.trim()
+            val fieldVal = if (built.isNotEmpty() && (old.isEmpty() || old == DEFAULT_EPG || old == EpgPlan.general(globalEpg))) "" else old
+            val urlEt = epgField(fieldVal, urlHint, false)
             val tzEt = epgField(Tz.format(tzs[srv.pl] ?: tzMin()), L.t("0, 3, 5.5 или 5:30"), true)
             box.addView(label(L.t("Ссылка XMLTV"))); box.addView(urlEt)
             box.addView(label(L.t("Часовой пояс, часов от UTC"))); box.addView(tzEt)
@@ -6260,8 +6288,9 @@ class MainActivity : Activity() {
                         cachedChannels = cached.flatMap { (k, ld) ->
                             ld.list.ch.map { c -> c.apply { src = k; srcName = sourceName(k) } }
                         }.let { Iptv.assignKeys(it) }
-                        val cachedEpgUrl = cached.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
-                        plEpgBySrc = cached.associate { it.first to it.second.list.epgUrl }
+                        val cachedMap = cached.associate { it.first to it.second.list.epgUrl }
+                        savePlEpgMap(cachedMap)
+                        val cachedEpgUrl = cachedMap.values.firstOrNull { it.isNotEmpty() } ?: ""
                         runOnUiThread {
                             if (gen != loadGen.get() || isFinishing || isDestroyed || chans.isNotEmpty()) return@runOnUiThread
                             applyChannels(cachedChannels, "", quiet = true)
@@ -6281,8 +6310,9 @@ class MainActivity : Activity() {
                 val channels = loaded.flatMap { (k, ld) ->
                     ld.list.ch.map { c -> c.apply { src = k; srcName = sourceName(k) } }
                 }.let { Iptv.assignKeys(it) }
-                val epgUrl = loaded.map { it.second.list.epgUrl }.firstOrNull { it.isNotEmpty() } ?: ""
-                plEpgBySrc = loaded.associate { it.first to it.second.list.epgUrl }
+                val loadedMap = loaded.associate { it.first to it.second.list.epgUrl }
+                savePlEpgMap(loadedMap)
+                val epgUrl = loadedMap.values.firstOrNull { it.isNotEmpty() } ?: ""
                 val fromCache = loaded.any { it.second.fromCache }
                 val failed = srcKeys.size - loaded.size
                 if (gen != loadGen.get()) return@Thread
@@ -6321,23 +6351,20 @@ class MainActivity : Activity() {
      * [silent] — без уведомлений и без сообщений об ошибке, если программа уже есть на экране (автоматические обновления).
      */
     /**
-     * Источники программы по приоритету:
-     * 1) адрес, заданный именно для плейлиста в настройках;
-     * 2) url-tvg из самого плейлиста (в том числе добавленного источника);
-     * 3) общая ссылка XMLTV из настроек;
-     * 4) встроенная ссылка по умолчанию.
+     * Источники программы — у каждого плейлиста свой (см. [EpgPlan.resolve]):
+     * встроенный url-tvg из плейлиста; если его нет — ручной адрес плейлиста или общий из настроек
+     * (по умолчанию встроенный https://epgx.net/epg.xml.gz). Адрес соседнего плейлиста не подставляется.
      */
     private fun epgSources(chs: List<Channel>, plEpg: String): List<EpgSource> {
         if (chs.isEmpty()) return emptyList()
         val global = (prefs.getString("epg", "") ?: "").trim()
-        val fallback = global.ifEmpty { plEpg }.ifEmpty { DEFAULT_EPG }
         val byKey = savedPlaylists().associateBy({ it.pl }, { it.epg.trim() })
-        // Адрес из M3U (url-tvg) запомнен по ключу каждого плейлиста при загрузке.
+        // Если карту ещё не успели прочитать после перезапуска — берём сохранённую из настроек
+        val builtIn = plEpgBySrc.ifEmpty { readPlEpgMap() }
+        val fallback = EpgPlan.general(global)
         val tzs = epgTzMap()
         return chs.groupBy { it.src }.mapNotNull { (key, list) ->
-            val own = byKey[key].orEmpty()
-            val fromM3u = plEpgBySrc[key].orEmpty().ifEmpty { plEpg }
-            val url = own.ifEmpty { fromM3u }.ifEmpty { fallback }
+            val url = EpgPlan.resolve(builtIn[key], byKey[key], global)
             if (url.isEmpty()) null else EpgSource(url, list, tzs[url] ?: tzMin())
         }.ifEmpty { listOf(EpgSource(fallback, chs, tzs[fallback] ?: tzMin())) }
     }
@@ -6361,10 +6388,6 @@ class MainActivity : Activity() {
                     Session.epg = map
                     epgUpdatedAt = System.currentTimeMillis() / 1000
                     prefs.edit().putLong("epgtime", epgUpdatedAt).apply()
-                    // Поле EPG заполняется только при открытии настроек из сохранённого адреса.
-                    // Автоматическая подстановка адреса из плейлиста затирала пользовательский EPG.
-                    if (::etEpg.isInitialized && etEpg.text.toString().trim().isEmpty() &&
-                        (prefs.getString("epg", "") ?: "").isEmpty() && plEpg.isNotEmpty()) etEpg.setText(plEpg)
                     epgStatus = L.f("передач {0}, каналов с программой {1} из {2}", total, matched, chs.size)
                     if (!silent) toast(L.f("Программа: {0}", L.t(epgStatus)))
                     if (chPanel.visibility == View.VISIBLE && !moving) { val sp = chList.selectedItemPosition; renderChans(); chList.setSelection(sp.coerceAtLeast(0)) }
