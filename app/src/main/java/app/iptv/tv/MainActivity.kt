@@ -2630,10 +2630,15 @@ class MainActivity : Activity() {
             val p = nowProg(it)
             val mark = (if (i == sel) "⇅" else if (it === cur) "▶" else "") + (if (isFav(it)) (if (i == sel || it === cur) " ★" else "★") else "")
             Row(it.name, if (p != null) hm(p.s) + "–" + hm(p.e) + "  " + p.title else "", it, false, it.logo,
-                prog = if (p != null && p.e > p.s) (t - p.s).toFloat() / (p.e - p.s) else -1f, mark = mark)
+                prog = if (p != null && p.e > p.s) (t - p.s).toFloat() / (p.e - p.s) else -1f, mark = mark,
+                source = it.srcName.ifEmpty { if (it.src.isNotEmpty()) sourceName(it.src) else "" },
+                archive = hasChannelArchive(it))
         })
         refreshTitle()
     }
+
+    /** Есть ли у канала архив по данным плейлиста (catchup-days / catchup / catchup-source). */
+    private fun hasChannelArchive(c: Channel): Boolean = c.days > 0 || c.ctype.isNotEmpty() || c.csrc.isNotEmpty()
 
     /* ---------- избранное и скрытые группы ---------- */
     private fun isFav(c: Channel) = c.okey in favs
