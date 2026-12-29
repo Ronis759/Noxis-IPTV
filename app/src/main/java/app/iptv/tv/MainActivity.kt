@@ -417,6 +417,24 @@ class MainActivity : Activity() {
     private var osdAnim: android.animation.ValueAnimator? = null   // анимация разворота/сворачивания плашки
     private var osdOkDown = false                    // OK удерживается при видимом OSD (ждём долгое нажатие)
     private var osdOkLongFired = false               // долгое OK в OSD уже сработало — фокус ушёл на кнопки
+    // Режим перемотки после долгого ← в OSD: короткие ← в течение 5 с мотают архив, а не открывают список каналов
+    private var osdRewindUntil = 0L
+    private var osdLeftDown = false                  // ← удерживается при видимом OSD (ждём долгое нажатие)
+    private var osdLeftLongFired = false             // долгое ← уже сработало
+    private val osdLeftHold = Runnable {
+        if (!osdLeftDown || osdLeftLongFired) return@Runnable
+        if (hudBox.visibility != View.VISIBLE || osdBig || arch != null || panelOpen() || appDlg != null) return@Runnable
+        if (!rewindProg(fromOsd = true)) {
+            // архива нет — ничего не делаем (и список каналов при отпускании не откроем)
+            osdLeftDown = false
+            return@Runnable
+        }
+        osdLeftDown = false
+        osdLeftLongFired = true
+        osdRewindUntil = android.os.SystemClock.uptimeMillis() + 5000L
+        keepHudAlive()
+    }
+    private val resetOsdRewind = Runnable { osdRewindUntil = 0L }
     private val DIM_MIN = 30
     private val EPG_CHECK_MS = 30 * 60 * 1000L   // как часто проверять, не пора ли тихо обновить программу
     private var panelDim = 95   // непрозрачность подложки панелей (списки каналов, телепрограмма, группы, серверы), %
@@ -442,6 +460,8 @@ class MainActivity : Activity() {
     private val hideHud = Runnable {
         // полоса и кнопки скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
         releaseHudFocus()
+        ui.removeCallbacks(resetOsdRewind)
+        osdRewindUntil = 0L
         hudBox.visibility = View.GONE; updateClock(); updateOsdFrostLoop()
     }
     /** Долгое OK при видимом OSD: через ≈0,5 с удержания фокус переходит на кнопку «ⓘ Описание». */
@@ -1031,14 +1051,18 @@ class MainActivity : Activity() {
         showSeek()
     }
 
-    /** Долгое ←: в прямом эфире включает текущую передачу из архива чуть раньше «сейчас»; в архиве — перематывает на 30 с назад. false — перематывать нечего (нет программы). */
-    private fun rewindProg(): Boolean {
+    /** Долгое ←: в прямом эфире включает текущую передачу из архива чуть раньше «сейчас»; в архиве — перематывает на 30 с назад. */
+    private fun rewindProg(fromOsd: Boolean = false): Boolean {
         if (arch != null) { seekArch(-30000); return true }
         val c = cur ?: return false
         val p = nowProg(c) ?: return false
         if (p.e <= p.s) return false
         // без архива перематывать нечего — иначе playArch упал бы на пустом списке кандидатов
         if (Iptv.arcCandidates(c, p.s, p.e, ctype).isEmpty()) return false
+        if (fromOsd) {
+            // из OSD держим ←: длинное нажатие переходит в удержание развёрнутой перемотки
+            osdLeftDown = false; osdLeftLongFired = true
+        }
         rewindLive(p)
         return true
     }
@@ -2196,6 +2220,7 @@ class MainActivity : Activity() {
         frostFrame()
         // панель перекрывает инфобар: снимаем с него фокус и таймер скрытия
         ui.removeCallbacks(hideHud)
+        ui.removeCallbacks(resetOsdRewind); osdRewindUntil = 0L
         releaseHudFocus()
         val wasVisible = p != null && p.visibility == View.VISIBLE
         chPanel.visibility = View.GONE; arPanel.visibility = View.GONE; setup.visibility = View.GONE
@@ -2295,7 +2320,9 @@ class MainActivity : Activity() {
     /** Снимает фокус с полосы и кнопок OSD (не скрывая саму плашку). */
     private fun releaseHudFocus() {
         ui.removeCallbacks(osdOkHold)
+        ui.removeCallbacks(osdLeftHold)
         osdOkDown = false; osdOkLongFired = false
+        osdLeftDown = false; osdLeftLongFired = false
         unfocusHudBadges()
         if (::hudBar.isInitialized && hudBar.hasFocus()) hudBar.clearFocus()
     }
@@ -6759,6 +6786,52 @@ class MainActivity : Activity() {
         // Фокус на полосе (или OSD виден, а полосы нет — нет программы передач): перемотка и долгое OK.
         if (hudActive && ::hudBar.isInitialized && !hudBadgeFocused()) {
             when {
+                // В прямом эфире: короткое ← открывает список каналов, долгое ← (и 5 с после него)
+                // мотает архив текущей передачи. В архиве ←/→ оставляем как есть.
+                k == KeyEvent.KEYCODE_DPAD_LEFT && arch == null && (e.repeatCount == 0 || osdLeftDown) -> {
+                    if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !osdLeftDown) {
+                        ui.removeCallbacks(osdLeftHold)
+                        osdLeftDown = true; osdLeftLongFired = false
+                        keepHudAlive()
+                        ui.postDelayed(osdLeftHold, 500)
+                        // повторы до 0,5 с игнорируем: ждём, пока станет ясно — короткое или долгое нажатие
+                    } else if (e.action == KeyEvent.ACTION_UP) {
+                        ui.removeCallbacks(osdLeftHold)
+                        val wasDown = osdLeftDown; val long = osdLeftLongFired
+                        osdLeftDown = false; osdLeftLongFired = false
+                        // если архива нет при долгом нажатии — wasDown уже сброшен в osdLeftHold, ничего не делаем
+                        if (wasDown && !long) {
+                            if (android.os.SystemClock.uptimeMillis() < osdRewindUntil && rewindProg()) {
+                                // после долгого ← короткие ← продолжают мотать архив назад
+                                keepHudAlive()
+                                ui.removeCallbacks(resetOsdRewind)
+                                ui.postDelayed(resetOsdRewind, 5000L)
+                            } else {
+                                ui.removeCallbacks(resetOsdRewind); osdRewindUntil = 0L
+                                openChans()
+                            }
+                        }
+                    }
+                    return true
+                }
+                k == KeyEvent.KEYCODE_DPAD_LEFT && arch != null && osdLeftLongFired && e.repeatCount > 0 -> {
+                    // удержание ← после долгого нажатия в OSD: продолжаем мотать архив с ускорением
+                    if (e.action == KeyEvent.ACTION_DOWN) {
+                        val t = android.os.SystemClock.uptimeMillis()
+                        if (t - lastOsdSeekAt >= 250) {
+                            lastOsdSeekAt = t
+                            val hold = e.eventTime - e.downTime
+                            val sec = when {
+                                hold < 1500 -> 30L
+                                hold < 3500 -> 60L
+                                else -> 120L
+                            }
+                            seekArch(-sec * 1000L)
+                            keepHudAlive()
+                        }
+                    } else if (e.action == KeyEvent.ACTION_UP) osdLeftLongFired = false
+                    return true
+                }
                 k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (e.action == KeyEvent.ACTION_DOWN) osdSeek(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, e)
                     return true
