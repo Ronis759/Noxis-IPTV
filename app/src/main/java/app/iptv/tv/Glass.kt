@@ -217,13 +217,13 @@ private class OsdFrostDrawable(
 ) : Drawable() {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
-        // кадр под стеклом чуть ярче и насыщеннее — матовое стекло не выглядит грязным
+        // кадр под стеклом чуть ярче и насыщеннее — стекло не выглядит грязным
         val m = android.graphics.ColorMatrix()
-        m.setSaturation(1.25f)
+        m.setSaturation(1.12f)
         m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
-            0.88f, 0f, 0f, 0f, 22f,
-            0f, 0.88f, 0f, 0f, 22f,
-            0f, 0f, 0.88f, 0f, 22f,
+            0.94f, 0f, 0f, 0f, 12f,
+            0f, 0.94f, 0f, 0f, 12f,
+            0f, 0f, 0.94f, 0f, 12f,
             0f, 0f, 0f, 1f, 0f)))
         colorFilter = android.graphics.ColorMatrixColorFilter(m)
     }
@@ -270,7 +270,7 @@ private class OsdFrostDrawable(
         path.addRoundRect(R, radius, radius, Path.Direction.CW)
         val sc = c.save()
         c.clipPath(path)
-        // 1. Размытый кадр видео под своим участком экрана
+        // 1. Полноценное чёткое видео под своим участком экрана
         val fr = Backdrop.videoFrame
         if (fr != null && fr.w > 0 && fr.h > 0) {
             host.getLocationInWindow(at)
@@ -286,7 +286,7 @@ private class OsdFrostDrawable(
         c.drawRect(R, p)
         // 3. Матовое зерно — даёт ощущение фарфора, а не просто мутного видео
         grain?.let { g ->
-            p.shader = null; p.alpha = 24
+            p.shader = null; p.alpha = 14
             val gw = g.width.toFloat(); val gh = g.height.toFloat()
             var y = 0f
             while (y < h) {
@@ -357,18 +357,18 @@ object Backdrop {
     private var soft: Bitmap? = null
 
     /**
-     * Кадр с TextureView [tv]: уменьшение в 8 раз, размытие. Не чаще раза в [minMs] мс —
-     * при быстром переключении каналов кадр не переснимается зря.
+     * Кадр с TextureView [tv]: уменьшение в [div] раз, без размытия — под стеклом идёт
+     * полноценное чёткое видео. Не чаще раза в [minMs] мс.
      */
-    fun frostFrom(tv: android.view.TextureView, minMs: Long = 400) {
+    fun frostFrom(tv: android.view.TextureView, minMs: Long = 400, div: Int = 6) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (videoFrame != null && now - videoAt < minMs) return
         try {
             val w = tv.width
             val h = tv.height
             if (w <= 0 || h <= 0) return
-            val b = tv.getBitmap(Math.max(8, w / 6), Math.max(8, h / 6)) ?: return
-            videoFrame = VideoFrame(smooth(blur(b, 3)), w, h)
+            val b = tv.getBitmap(Math.max(16, w / div), Math.max(16, h / div)) ?: return
+            videoFrame = VideoFrame(b, w, h)
             videoAt = now
         } catch (e: Throwable) {
             // кадр мог не найтись (видео ещё не показывается) — остаётся прежний или пустой фон

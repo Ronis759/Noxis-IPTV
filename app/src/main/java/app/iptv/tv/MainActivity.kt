@@ -732,8 +732,8 @@ class MainActivity : Activity() {
         numTv.background = osdBg(numTv)
     }
 
-    /** Вуаль OSD-элементов поверх видео: тёмное матовое стекло средней плотности. */
-    private fun osdVeil(): Int = (0xA8 shl 24) or Theme.panel
+    /** Вуаль OSD-элементов поверх видео: тёмное матовое стекло, на ~10% прозрачнее. */
+    private fun osdVeil(): Int = (0x97 shl 24) or Theme.panel
 
     /** Фон панели списков: сплошная подложка с выбранной прозрачностью — без размытия, как у списка каналов. */
     private fun panelBg(): android.graphics.drawable.Drawable = ColorDrawable(panelColor())
@@ -746,35 +746,35 @@ class MainActivity : Activity() {
         if (Glass.on) Glass.osdFrost(v, osdVeil(), 18f) else roundBg(Theme.hud)
 
     /** Снимает кадр видео для матового стекла OSD. Без TextureView (настройка выключена) — ничего не делает. */
-    private fun frostFrame(minMs: Long = 400) {
+    private fun frostFrame(minMs: Long = 400, scale: Int = 6) {
         if (!Glass.frostVideo || !::pv.isInitialized) return
         val tv = findTextureView(pv) ?: return
-        Backdrop.frostFrom(tv, minMs)
+        Backdrop.frostFrom(tv, minMs, scale)
     }
 
     /**
-     * Пока виден OSD, обновляем размытый кадр под матовым стеклом ~8 раз в секунду,
-     * чтобы стекло оставалось «живым» при движении в видео.
+     * Пока виден OSD, обновляем кадр видео под стеклом ~16 раз в секунду,
+     * чтобы под панелью шло полноценное живое видео без размытия.
      */
     private val osdFrostTick: Runnable = object : Runnable {
         override fun run() {
             if (!Glass.on || !Glass.frostVideo || isFinishing || isDestroyed || !isCurrent()) return
             if (osdVisible()) {
-                frostFrame(120)
+                frostFrame(60, 2)
                 // перерисовываем только OSD-панели, не весь экран
                 if (::hudBox.isInitialized && hudBox.visibility == View.VISIBLE) hudBox.invalidate()
                 if (::osdPanel.isInitialized && osdPanel.visibility == View.VISIBLE) osdPanel.invalidate()
                 if (::seekBox.isInitialized && seekBox.visibility == View.VISIBLE) seekBox.invalidate()
                 if (::numTv.isInitialized && numTv.visibility == View.VISIBLE) numTv.invalidate()
                 if (::toastTv.isInitialized && toastTv.visibility == View.VISIBLE) toastTv.invalidate()
-                ui.postDelayed(this, 120)
+                ui.postDelayed(this, 60)
             }
         }
     }
 
     private fun updateOsdFrostLoop() {
         ui.removeCallbacks(osdFrostTick)
-        if (Glass.on && Glass.frostVideo && osdVisible()) ui.postDelayed(osdFrostTick, 120)
+        if (Glass.on && Glass.frostVideo && osdVisible()) ui.postDelayed(osdFrostTick, 60)
     }
 
     /** Ищет TextureView внутри дерева вида (у PlayerView он внутри ContentFrameLayout). */
