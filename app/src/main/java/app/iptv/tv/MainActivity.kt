@@ -4021,10 +4021,13 @@ class MainActivity : Activity() {
         pushDeviceAsync()
     }
 
-    /** Подпись источника: своё имя, имя из сохранённых плейлистов, «Локальный файл» или адрес сервера. */
+    /**
+     * Подпись источника: имя из «Плейлистов» (`saved_playlists`) главнее своего имени из `plnames`,
+     * затем «Локальный файл» или адрес сервера.
+     */
     private fun sourceName(key: String): String {
-        customName(key)?.let { return it }
-        savedPlaylists().firstOrNull { it.pl == key }?.name?.takeIf { it.isNotBlank() }?.let { return it }
+        val savedName = savedPlaylists().firstOrNull { it.pl == key }?.name
+        PlNames.pick(savedName, customName(key))?.let { return it }
         if (key == "local" || key.startsWith("local:")) return L.t("Локальный файл")
         return Iptv.hostOf(key)
     }
@@ -4172,7 +4175,7 @@ class MainActivity : Activity() {
                 return
             }
             rows.forEachIndexed { i, srv ->
-                val b = tvButton(srv.name.ifBlank { srv.pl }).apply {
+                val b = tvButton(sourceName(srv.pl).ifBlank { srv.pl }).apply {
                     textSize = 15f
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
@@ -4207,7 +4210,7 @@ class MainActivity : Activity() {
     /** Долгий ОК: переместить плейлист вверх/вниз. */
     private fun showSortDialog(srv: Server, idx: Int) {
         showOverlayDialog(L.t("Порядок плейлиста"), TextView(this).apply {
-            text = srv.name.ifBlank { srv.pl }
+            text = sourceName(srv.pl).ifBlank { srv.pl }
             textSize = 15f; setTextColor(Color.WHITE); setPadding(dp(4), dp(8), dp(4), dp(4))
         }, 0, false, 520, false,
             L.t("Переместить вверх") to {
@@ -4241,7 +4244,7 @@ class MainActivity : Activity() {
         val isCurrent = srv.pl in cur
         val info = TextView(this).apply {
             text = L.f("Название: {0}\nСсылка: {1}\nПрограмма: {2}\nТекущий: {3}",
-                srv.name.ifBlank { "—" }, srv.pl,
+                sourceName(srv.pl).ifBlank { "—" }, srv.pl,
                 srv.epg.ifBlank { L.t("из плейлиста") },
                 if (isCurrent) L.t("да") else L.t("нет"))
             textSize = 14f; setTextColor(Color.WHITE)
@@ -4252,7 +4255,7 @@ class MainActivity : Activity() {
             L.t("Удалить") to {
                 // Своё окно подтверждения: системный AlertDialog на приставках часто не реагирует на пульт.
                 val ask = TextView(this).apply {
-                    text = L.f("«{0}» будет удалён из плеера полностью: список и сохранённая копия.", srv.name.ifBlank { srv.pl })
+                    text = L.f("«{0}» будет удалён из плеера полностью: список и сохранённая копия.", sourceName(srv.pl).ifBlank { srv.pl })
                     textSize = 14f; setTextColor(Color.WHITE); setPadding(dp(4), dp(8), dp(4), dp(8))
                 }
                 showOverlayDialog(L.t("Удалить плейлист?"), ask, 0, false, 640, false,
@@ -4316,7 +4319,7 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setOnClickListener { showKeyboard(it) }
         }
-        val nameEt = field(srv.name, L.t("Название"))
+        val nameEt = field(srv.name.ifBlank { customName(srv.pl) ?: "" }, L.t("Название"))
         val urlEt = field(srv.pl, L.t("Ссылка на плейлист (M3U, M3U8, XSPF)"))
         val epgEt = field(srv.epg, L.t("Программа передач (XMLTV или .gz, несколько — через запятую)"))
         box.addView(label(L.t("Название"))); box.addView(nameEt)
@@ -4333,31 +4336,30 @@ class MainActivity : Activity() {
                     urlEt.requestFocus()
                     return@to
                 }
-                val wasCurrent = srv.pl in selectedList()
-                if (url != srv.pl) {
+                val oldUrl = srv.pl
+                val wasCurrent = oldUrl in selectedList()
+                val urlChanged = url != oldUrl
+                if (urlChanged) {
                     // Меняем адрес построчно: String.replace по всей строке портил второй адрес,
                     // если он начинался так же (http://host/pl и http://host/pl2).
-                    fun replaceKey(raw: String, sep: String): String = raw.split(sep).joinToString(sep) { if (it.trim() == srv.pl) url else it }
-                    val ed = prefs.edit()
-                    ed.putString("selected_playlists", replaceKey(prefs.getString("selected_playlists", "") ?: "", "\n"))
-                    ed.putString("pl", replaceKey(prefs.getString("pl", "") ?: "", "\n"))
-                    val names = (prefs.getString("plnames", "") ?: "")
-                        .split("\n").map { if (it.substringBefore("\t") == srv.pl) url + "\t" + it.substringAfter("\t", "") else it }
-                        .filter { it.isNotEmpty() }.joinToString("\n")
-                    ed.putString("plnames", names)
-                    plOrder = plOrder.map { if (it == srv.pl) url else it }
-                    ed.putString("plorder", plOrder.joinToString("\n"))
-                    ed.apply()
-                    Repository.deletePlaylistCache(filesDir, srv.pl)
-                    if (wasCurrent) {
-                        // etPl — это список всех выбранных источников, а не один адрес.
-                        // Подстановка одного url затирала остальные при закрытии настроек.
-                        etPl.setText(replaceKey(prefs.getString("pl", "") ?: "", "\n"))
-                        closePanels(); loadAll(false)
-                    }
+                    fun replaceKey(raw: String, sep: String): String = raw.split(sep).joinToString(sep) { if (it.trim() == oldUrl) url else it }
+                    plOrder = plOrder.map { if (it == oldUrl) url else it }
+                    prefs.edit()
+                        .putString("selected_playlists", replaceKey(prefs.getString("selected_playlists", "") ?: "", "\n"))
+                        .putString("pl", replaceKey(prefs.getString("pl", "") ?: "", "\n"))
+                        .putString("plorder", plOrder.joinToString("\n"))
+                        .apply()
+                    Repository.deletePlaylistCache(filesDir, oldUrl)
                 }
-                savePlaylist(name, url, epg)
-                pushDeviceAsync()
+                // Карточка в saved_playlists: при смене адреса старую убираем (иначе дубль в «Плейлистах»).
+                savePlaylist(name, url, epg, oldPl = if (urlChanged) oldUrl else "", push = false)
+                // Имя — в оба хранилища и сразу на все экраны (включая список каналов и «Текущий источник»).
+                renamePlaylist(url, name, removeKey = if (urlChanged) oldUrl else "")
+                if (urlChanged && wasCurrent) {
+                    // etPl — это список всех выбранных источников, а не один адрес.
+                    etPl.setText(prefs.getString("pl", "") ?: "")
+                    closePanels(); loadAll(false)
+                }
                 closeAppDlg()
                 showPlaylistsDialog(idx.coerceAtMost(maxOf(allPlaylists().size - 1, 0)).coerceAtLeast(0))
             },
@@ -4508,8 +4510,9 @@ class MainActivity : Activity() {
             scroll.requestLayout()
         }
         // Имя открытого плейлиста подставляется в поле «Название», только если своё имя не задано.
-        fun defaultName(key: String): String = customName(key)
-            ?: if (key == OPEN_PLAYLIST_URL) L.t("Открытый") else ""
+        fun defaultName(key: String): String =
+            PlNames.pick(savedPlaylists().firstOrNull { it.pl == key }?.name, customName(key))
+                ?: if (key == OPEN_PLAYLIST_URL) L.t("Открытый") else ""
         fun paint(r: Row) {
             val edited = r.ed.text.toString().trim() != r.saved ||
                 r.name.text.toString().trim() != r.savedName
@@ -4616,7 +4619,7 @@ class MainActivity : Activity() {
                             ed.setText(text)
                             name.setText(label)
                             // имя «Открытый» — подстановка окна, а не своё имя: "Текущий источник" не трогаем
-                            if (label.isNotEmpty() && label != L.t("Открытый")) setCustomName(text, label)
+                            if (label.isNotEmpty() && label != L.t("Открытый")) renamePlaylist(text, label)
                             paint(row)
                             rebuildAndFocus(btn)   // кнопка стала ✕, фокус остаётся на ней
                             if (rowList.size < maxUrls) {
@@ -4742,7 +4745,7 @@ class MainActivity : Activity() {
                                 it.saved = t
                                 it.savedName = it.name.text.toString().trim()
                                 if (it.savedName.isNotEmpty() && it.savedName != L.t("Открытый"))
-                                    setCustomName(t, it.savedName)
+                                    renamePlaylist(t, it.savedName)
                             }
                         }
                         applyClose(false)
@@ -5242,15 +5245,18 @@ class MainActivity : Activity() {
         codeTimer = null
     }
 
-    private fun savePlaylist(name: String, pl: String, epg: String) {
+    private fun savePlaylist(name: String, pl: String, epg: String, oldPl: String = "", push: Boolean = true) {
         val old = prefs.getString("saved_playlists", "") ?: ""
-        val lines = old.split("\n").filter { it.isNotEmpty() && it.split("\t").getOrNull(1) != pl }.toMutableList()
+        // [oldPl] — прежний адрес при смене ссылки: старую карточку убираем, чтобы не было дубля.
+        val lines = old.split("\n").filter {
+            it.isNotEmpty() && it.split("\t").getOrNull(1) != pl && (oldPl.isEmpty() || it.split("\t").getOrNull(1) != oldPl)
+        }.toMutableList()
         lines.add(listOf(name, pl, epg).joinToString("\t").replace("\n", " "))
         prefs.edit().putString("saved_playlists", lines.joinToString("\n")).apply()
         // Плейлист сохранён заново — он больше не удалённый, иначе не появится в списке источников.
         forgetRemoved(pl)
         // Любое изменение списка плейлистов сразу отправляется на сайт.
-        pushDeviceAsync()
+        if (push) pushDeviceAsync()
     }
 
     private fun savedPlaylists(): List<Server> =
@@ -5299,27 +5305,44 @@ class MainActivity : Activity() {
             it.split("\t").getOrNull(0) == key
         }?.split("\t")?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
 
-    /** Сохраняет своё имя плейлиста; пустое имя убирает переопределение. */
-    private fun setCustomName(key: String, name: String) {
-        val n = name.trim().replace("\t", " ").replace("\n", " ")
-        val lines = (prefs.getString("plnames", "") ?: "").split("\n")
-            .filter { it.isNotEmpty() && it.substringBefore("\t") != key }.toMutableList()
-        if (n.isNotEmpty()) lines.add(key + "\t" + n)
-        prefs.edit().putString("plnames", lines.joinToString("\n")).apply()
+    /**
+     * Единое переименование плейлиста: пишет имя в оба хранилища (`saved_playlists` — главное,
+     * и `plnames` — синхронно), сразу обновляет все экраны и отправляет на сайт.
+     * [removeKey] — прежний адрес при смене ссылки (его запись в `plnames` убирается).
+     */
+    private fun renamePlaylist(key: String, name: String, removeKey: String = "") {
+        if (key.isBlank()) return
+        prefs.edit()
+            .putString("saved_playlists", PlNames.savedWithName(prefs.getString("saved_playlists", "") ?: "", key, name))
+            .putString("plnames", PlNames.namesWithCustom(prefs.getString("plnames", "") ?: "", key, name, removeKey))
+            .apply()
+        refreshPlaylistNames()
+        pushDeviceAsync()
     }
 
-    /** Новое имя плейлиста: сохраняет и обновляет всё, где оно показано (список групп, «Текущий источник»). */
-    private fun applyCustomName(key: String, name: String) {
-        setCustomName(key, name)
-        val n = sourceName(key)
-        sources = sources.map { if (it.key == key) Source(it.key, n) else it }
-        chans.forEach { if (it.src == key) it.srcName = n }
-        prefs.edit().putString("srvn", selectedList().joinToString(", ") { sourceName(it) }).apply()
-        tvSrv.text = srvLabel()
-        if (::grpList.isInitialized) ad(grpList).set(groupRows())
+    /** Разносит актуальные имена плейлистов по открытым экранам и данным в памяти (после смены prefs). */
+    private fun refreshPlaylistNames() {
+        val cache = HashMap<String, String>()
+        fun nameOf(k: String): String = cache.getOrPut(k) { sourceName(k) }
+        sources = sources.map { Source(it.key, nameOf(it.key)) }
+        chans.forEach { if (it.src.isNotEmpty()) it.srcName = nameOf(it.src) }
+        Session.chans = chans
+        prefs.edit().putString("srvn", selectedList().joinToString(", ") { nameOf(it) }).apply()
+        if (::tvSrv.isInitialized) tvSrv.text = srvLabel()
+        if (::grpList.isInitialized) {
+            val sel = grpList.selectedItemPosition
+            ad(grpList).set(groupRows())
+            if (sel >= 0) grpList.setSelection(sel.coerceAtMost((ad(grpList).count - 1).coerceAtLeast(0)))
+        }
+        if (::chList.isInitialized) renderChans()
         refreshTitle()
+    }
+
+    /** Новое имя плейлиста из меню группы: сохраняет и обновляет всё, где оно показано. */
+    private fun applyCustomName(key: String, name: String) {
+        renamePlaylist(key, name)
+        val n = sourceName(key)
         toast(L.f("Плейлист переименован: {0}", n))
-        pushDeviceAsync()
         if (::grpList.isInitialized && grpList.visibility == View.VISIBLE) grpList.requestFocus()
     }
 
@@ -5352,7 +5375,8 @@ class MainActivity : Activity() {
 
     /** Окно ввода своего имени плейлиста. Пустое имя — снова автоматическое. */
     private fun showRenamePlaylistDialog(key: String) {
-        val current = customName(key) ?: ""
+        val savedName = savedPlaylists().firstOrNull { it.pl == key }?.name?.trim().orEmpty()
+        val current = savedName.ifEmpty { customName(key) ?: "" }
         val ed = EditText(this).apply {
             setText(current)
             hint = L.t("Новое имя плейлиста (пусто — автоматическое)")
