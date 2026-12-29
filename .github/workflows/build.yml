@@ -64,9 +64,9 @@ jobs:
         if: (github.event_name == 'push' && env.HAS_KEY == 'true') || (github.event_name == 'workflow_dispatch' && inputs.release)
         uses: softprops/action-gh-release@v2
         with:
-          # тег = номер запуска (по нему сравнивает автообновление), в названии — читаемая версия
-          tag_name: v${{ github.run_number }}
-          name: ${{ steps.ver.outputs.name }} (сборка ${{ github.run_number }})
+          # тег = versionCode релиза (1000 + номер запуска): по числу из тега автообновление сравнивает сборки
+          tag_name: v${{ 1000 + github.run_number }}
+          name: ${{ steps.ver.outputs.name }} (сборка ${{ 1000 + github.run_number }})
           files: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
@@ -76,7 +76,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RELEASE_TAG: v${{ github.run_number }}
+          RELEASE_TAG: v${{ 1000 + github.run_number }}
         run: |
           if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
             echo "::warning::TELEGRAM_BOT_TOKEN или TELEGRAM_CHAT_ID не заданы — пост в канал не отправлен"

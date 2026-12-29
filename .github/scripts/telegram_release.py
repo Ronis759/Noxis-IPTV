@@ -13,7 +13,7 @@
   TELEGRAM_BOT_TOKEN — токен бота из @BotFather
   TELEGRAM_CHAT_ID   — @имя_канала (или id канала, например -100...)
   TELEGRAM_THREAD_ID — (необязательно) id темы в супергруппе
-  RELEASE_TAG        — тег релиза, например v123 (для ссылок)
+  RELEASE_TAG        — тег релиза, например v1123 (для ссылок)
 """
 
 import json
