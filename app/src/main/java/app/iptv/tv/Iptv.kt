@@ -224,6 +224,14 @@ object Iptv {
     private fun attrs(s: String): Map<String, String> =
         AT.findAll(s).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
 
+    /** Атрибуты заголовка #EXTM3U: значение может быть в двойных/одинарных кавычках или без них. */
+    private val AT_HEAD = Regex("""([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s]+))""")
+    private fun headAttrs(s: String): Map<String, String> =
+        AT_HEAD.findAll(s).associate { m ->
+            val v = m.groups[2]?.value ?: m.groups[3]?.value ?: m.groups[4]?.value ?: ""
+            m.groupValues[1].lowercase() to v
+        }
+
     fun parseM3u(t: String): Playlist {
         val out = ArrayList<Channel>()
         var head: Map<String, String> = emptyMap()
@@ -234,7 +242,7 @@ object Iptv {
             val l = raw.trim()
             if (l.isEmpty()) continue
             when {
-                l.startsWith("#EXTM3U") -> head = attrs(l)
+                l.startsWith("#EXTM3U") -> head = headAttrs(l)
                 l.startsWith("#EXTINF") -> {
                     a = attrs(l)
                     // название — после первой запятой вне кавычек (запятая внутри названия или атрибутов не мешает)
@@ -266,7 +274,7 @@ object Iptv {
             seen[c.name] = n
             if (n > 1) c.okey = c.name + "#" + n
         }
-        return Playlist(out, (head["url-tvg"] ?: head["x-tvg-url"] ?: "").split(",")[0].trim())
+        return Playlist(out, (head["url-tvg"] ?: head["x-tvg-url"] ?: head["tvg-url"] ?: "").split(",")[0].trim())
     }
 
     /**

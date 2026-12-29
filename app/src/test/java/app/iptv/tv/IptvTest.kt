@@ -64,6 +64,22 @@ http://h/b
         assertEquals(1, b.idx)
     }
 
+    @Test fun m3u_header_epg_variants() {
+        // без кавычек (как у плейлистов shara.tv)
+        assertEquals("https://st-eu.shara.tv/epg/epg.xml.gz",
+            Iptv.parseM3u("#EXTM3U url-tvg=https://st-eu.shara.tv/epg/epg.xml.gz\n#EXTINF:-1,A\nhttp://h/a\n").epgUrl)
+        // одинарные кавычки
+        assertEquals("https://st-eu.shara.tv/epg/epg.xml.gz",
+            Iptv.parseM3u("#EXTM3U url-tvg='https://st-eu.shara.tv/epg/epg.xml.gz'\n#EXTINF:-1,A\nhttp://h/a\n").epgUrl)
+        // альтернативные имена атрибута
+        assertEquals("http://epg/x.xml.gz",
+            Iptv.parseM3u("#EXTM3U x-tvg-url=\"http://epg/x.xml.gz\"\n#EXTINF:-1,A\nhttp://h/a\n").epgUrl)
+        assertEquals("http://epg/y.xml.gz",
+            Iptv.parseM3u("#EXTM3U tvg-url=\"http://epg/y.xml.gz\"\n#EXTINF:-1,A\nhttp://h/a\n").epgUrl)
+        // без url-tvg — пусто (будет общий адрес)
+        assertEquals("", Iptv.parseM3u("#EXTM3U\n#EXTINF:-1,A\nhttp://h/a\n").epgUrl)
+    }
+
     @Test fun m3u_comma_inside_quoted_attribute() {
         val p = Iptv.parseM3u("#EXTM3U\n#EXTINF:-1 tvg-name=\"A, B\",Имя\nhttp://h/x\n")
         assertEquals("Имя", p.ch[0].name)
