@@ -16,6 +16,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Стеклянный интерфейс (стиль Noxis_TV_Launcher).
@@ -107,6 +109,14 @@ object Glass {
      */
     fun frost(host: android.view.View, veil: Int, radiusDp: Float = 16f): Drawable =
         FrostDrawable(host, veil, radiusDp)
+
+    /**
+     * Матовое тёмное стекло для OSD: живой размытый кадр видео + тёмная матовая вуаль + мелкое
+     * матовое зерно + мягкий верхний блик + светлая кромка + лёгкая тень под панелью.
+     * Включается вместе с «Стеклянным интерфейсом»; без кадра остаётся тёмное стекло с бликом.
+     */
+    fun osdFrost(host: android.view.View, veil: Int, radiusDp: Float = 18f): Drawable =
+        OsdFrostDrawable(host, veil, radiusDp)
 }
 
 /**
@@ -196,6 +206,145 @@ private class FrostDrawable(private val host: android.view.View, private val vei
 }
 
 /**
+ * Матовое тёмное стекло OSD: мягкий размытый кадр видео, тёмная вуаль, матовое зерно,
+ * верхний блик, светлая кромка и лёгкая тень. Рисуется на Canvas без новых зависимостей
+ * и одинаково работает на Android 11 и 14.
+ */
+private class OsdFrostDrawable(
+    private val host: android.view.View,
+    private val veil: Int,
+    private val radius: Float
+) : Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+        // кадр под стеклом чуть ярче и насыщеннее — матовое стекло не выглядит грязным
+        val m = android.graphics.ColorMatrix()
+        m.setSaturation(1.25f)
+        m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+            0.88f, 0f, 0f, 0f, 22f,
+            0f, 0.88f, 0f, 0f, 22f,
+            0f, 0f, 0.88f, 0f, 22f,
+            0f, 0f, 0f, 1f, 0f)))
+        colorFilter = android.graphics.ColorMatrixColorFilter(m)
+    }
+    private val R = RectF()
+    private val E = RectF()
+    private val path = Path()
+    private val at = IntArray(2)
+    private var lastH = 0f
+    private var lastW = 0f
+    private var grain: Bitmap? = null
+    private var tintShader: LinearGradient? = null
+    private var glossShader: LinearGradient? = null
+    private var rimShader: LinearGradient? = null
+    private var innerShader: LinearGradient? = null
+    private var shadowShader: LinearGradient? = null
+
+    override fun draw(c: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        if (h != lastH || w != lastW || tintShader == null) {
+            lastH = h; lastW = w
+            val d = host.resources.displayMetrics.density
+            tintShader = LinearGradient(0f, 0f, 0f, h,
+                intArrayOf(0x14FFFFFF, 0x00000000, 0x08000000),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+            val glossH = min(h * 0.56f, 96f * d)
+            glossShader = LinearGradient(0f, 0f, 0f, glossH,
+                intArrayOf(0x2EFFFFFF, 0x10FFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 0.28f, 1f), Shader.TileMode.CLAMP)
+            rimShader = LinearGradient(0f, 0f, 0f, h,
+                intArrayOf(0x78FFFFFF, 0x32FFFFFF, 0x24FFFFFF, 0x44FFFFFF),
+                floatArrayOf(0f, 0.25f, 0.72f, 1f), Shader.TileMode.CLAMP)
+            innerShader = LinearGradient(0f, 0f, 0f, min(h * 0.28f, 30f * d),
+                intArrayOf(0x22FFFFFF, 0x00FFFFFF), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            val shH = max(16f * d, h * 0.28f)
+            shadowShader = LinearGradient(0f, h - shH, 0f, h + shH * 0.55f,
+                intArrayOf(0x00000000, 0x3A000000, 0x00000000),
+                floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+            if (grain == null) grain = makeGrain()
+        }
+        R.set(0f, 0f, w, h)
+        path.reset()
+        path.addRoundRect(R, radius, radius, Path.Direction.CW)
+        val sc = c.save()
+        c.clipPath(path)
+        // 1. Размытый кадр видео под своим участком экрана
+        val fr = Backdrop.videoFrame
+        if (fr != null && fr.w > 0 && fr.h > 0) {
+            host.getLocationInWindow(at)
+            c.save()
+            c.translate(-at[0].toFloat(), -at[1].toFloat())
+            c.drawBitmap(fr.bitmap, null, RectF(0f, 0f, fr.w.toFloat(), fr.h.toFloat()), bp)
+            c.restore()
+        }
+        // 2. Тёмная матовая вуаль и градиент объёма
+        p.shader = null; p.color = veil
+        c.drawRect(R, p)
+        p.shader = tintShader
+        c.drawRect(R, p)
+        // 3. Матовое зерно — даёт ощущение фарфора, а не просто мутного видео
+        grain?.let { g ->
+            p.shader = null; p.alpha = 24
+            val gw = g.width.toFloat(); val gh = g.height.toFloat()
+            var y = 0f
+            while (y < h) {
+                var x = 0f
+                while (x < w) {
+                    c.drawBitmap(g, x, y, p)
+                    x += gw
+                }
+                y += gh
+            }
+            p.alpha = 255
+        }
+        // 4. Мягкий верхний блик и внутренняя подсветка кромки
+        val glossH = min(h * 0.56f, 96f * host.resources.displayMetrics.density)
+        p.shader = glossShader
+        c.drawRect(0f, 0f, w, glossH, p)
+        p.shader = innerShader
+        c.drawRect(0f, 0f, w, min(h * 0.28f, 30f * host.resources.displayMetrics.density), p)
+        c.restoreToCount(sc)
+        // 5. Лёгкая тень под панелью и светлая кромка
+        val d = host.resources.displayMetrics.density
+        val sw = max(1.2f, 1.6f * d)
+        E.set(sw / 2, sw / 2, w - sw / 2, h - sw / 2)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = sw * 2.4f
+        p.shader = shadowShader
+        E.offset(0f, sw * 0.6f)
+        c.drawRoundRect(E, max(0f, radius - sw / 2), max(0f, radius - sw / 2), p)
+        E.offset(0f, -sw * 0.6f)
+        p.strokeWidth = sw
+        p.shader = rimShader
+        c.drawRoundRect(E, max(0f, radius - sw / 2), max(0f, radius - sw / 2), p)
+        p.style = Paint.Style.FILL
+        p.shader = null
+    }
+
+    /** Мелкий повторяющийся шум для матовой поверхности (один раз на процесс). */
+    private fun makeGrain(): Bitmap {
+        val s = 96
+        val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val px = IntArray(s * s)
+        var seed = 0x5EED1234
+        for (i in px.indices) {
+            seed = seed * 1664525 + 1013904223
+            val v = (seed ushr 24) and 255
+            px[i] = (v shl 24) or 0x00FFFFFF
+        }
+        b.setPixels(px, 0, s, 0, 0, s, s)
+        return b
+    }
+
+    override fun setAlpha(alpha: Int) { }
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
  * «Матовое стекло»: размытый кадр видео ([frostFrom], для OSD и панелей поверх эфира)
  * или снимок экрана под окном ([capture], для диалогов).
  */
@@ -218,8 +367,8 @@ object Backdrop {
             val w = tv.width
             val h = tv.height
             if (w <= 0 || h <= 0) return
-            val b = tv.getBitmap(Math.max(8, w / 8), Math.max(8, h / 8)) ?: return
-            videoFrame = VideoFrame(smooth(blur(b, 2)), w, h)
+            val b = tv.getBitmap(Math.max(8, w / 6), Math.max(8, h / 6)) ?: return
+            videoFrame = VideoFrame(smooth(blur(b, 3)), w, h)
             videoAt = now
         } catch (e: Throwable) {
             // кадр мог не найтись (видео ещё не показывается) — остаётся прежний или пустой фон

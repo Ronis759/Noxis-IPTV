@@ -434,7 +434,7 @@ class MainActivity : Activity() {
     private val stallRun = Runnable {
         if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && !scheduleRetry()) toast(L.t("Поток не отвечает"))
     }
-    private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock() }
+    private val hideSeek = Runnable { seekBox.visibility = View.GONE; ui.removeCallbacks(seekTick); updateClock(); updateOsdFrostLoop() }
     // пока виден инфобар в архиве / при перемотке — полоса прогресса следует за позицией воспроизведения
     private val seekTick: Runnable = object : Runnable {
         override fun run() { if (hudBox.visibility == View.VISIBLE && arch != null) { updateHudProgress(); ui.postDelayed(this, 500) } }
@@ -442,7 +442,7 @@ class MainActivity : Activity() {
     private val hideHud = Runnable {
         // полоса и кнопки скрываются вместе с инфобаром — снимаем фокус, чтобы он не «завис» на невидимом элементе
         releaseHudFocus()
-        hudBox.visibility = View.GONE; updateClock()
+        hudBox.visibility = View.GONE; updateClock(); updateOsdFrostLoop()
     }
     /** Долгое OK при видимом OSD: через ≈0,5 с удержания фокус переходит на кнопку «ⓘ Описание». */
     private val osdOkHold = Runnable {
@@ -722,21 +722,59 @@ class MainActivity : Activity() {
     /* ---------- интерфейс ---------- */
     private fun roundBg(c: Int): android.graphics.drawable.Drawable = Glass.bg(c, radiusDp = 16f)
 
-    /** Вуаль OSD-элементов поверх видео: темнее панелей, чтобы текст читался на яркой сцене. */
-    private fun osdVeil(): Int = (0x9E shl 24) or Theme.panel
+    /** Меняет фон панели при переключении «Стеклянный интерфейс» (без пересоздания экрана). */
+    private fun refreshOsdBackgrounds() {
+        if (!::hudBox.isInitialized) return
+        hudBox.background = osdBg(hudBox)
+        osdPanel.background = osdBg(osdPanel)
+        seekBox.background = osdBg(seekBox)
+        toastTv.background = if (Glass.on) Glass.frost(toastTv, osdVeil()) else roundBg(Theme.toast)
+        numTv.background = osdBg(numTv)
+    }
+
+    /** Вуаль OSD-элементов поверх видео: тёмное матовое стекло средней плотности. */
+    private fun osdVeil(): Int = (0xA8 shl 24) or Theme.panel
 
     /** Фон панели списков: сплошная подложка с выбранной прозрачностью — без размытия, как у списка каналов. */
     private fun panelBg(): android.graphics.drawable.Drawable = ColorDrawable(panelColor())
 
-    /** Фон OSD-плашки поверх видео (инфобар, перемотка, номер канала, тост). */
+    /**
+     * Фон OSD-панелей поверх видео (инфобар, описание, перемотка, номер канала):
+     * при включённом стекле — матовое тёмное стекло с размытым обновляемым кадром видео.
+     */
     private fun osdBg(v: View): android.graphics.drawable.Drawable =
-        if (Glass.on) Glass.frost(v, osdVeil()) else roundBg(Theme.hud)
+        if (Glass.on) Glass.osdFrost(v, osdVeil(), 18f) else roundBg(Theme.hud)
 
     /** Снимает кадр видео для матового стекла OSD. Без TextureView (настройка выключена) — ничего не делает. */
-    private fun frostFrame() {
+    private fun frostFrame(minMs: Long = 400) {
         if (!Glass.frostVideo || !::pv.isInitialized) return
         val tv = findTextureView(pv) ?: return
-        Backdrop.frostFrom(tv)
+        Backdrop.frostFrom(tv, minMs)
+    }
+
+    /**
+     * Пока виден OSD, обновляем размытый кадр под матовым стеклом ~8 раз в секунду,
+     * чтобы стекло оставалось «живым» при движении в видео.
+     */
+    private val osdFrostTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!Glass.on || !Glass.frostVideo || isFinishing || isDestroyed || !isCurrent()) return
+            if (osdVisible()) {
+                frostFrame(120)
+                // перерисовываем только OSD-панели, не весь экран
+                if (::hudBox.isInitialized && hudBox.visibility == View.VISIBLE) hudBox.invalidate()
+                if (::osdPanel.isInitialized && osdPanel.visibility == View.VISIBLE) osdPanel.invalidate()
+                if (::seekBox.isInitialized && seekBox.visibility == View.VISIBLE) seekBox.invalidate()
+                if (::numTv.isInitialized && numTv.visibility == View.VISIBLE) numTv.invalidate()
+                if (::toastTv.isInitialized && toastTv.visibility == View.VISIBLE) toastTv.invalidate()
+                ui.postDelayed(this, 120)
+            }
+        }
+    }
+
+    private fun updateOsdFrostLoop() {
+        ui.removeCallbacks(osdFrostTick)
+        if (Glass.on && Glass.frostVideo && osdVisible()) ui.postDelayed(osdFrostTick, 120)
     }
 
     /** Ищет TextureView внутри дерева вида (у PlayerView он внутри ContentFrameLayout). */
@@ -2184,6 +2222,7 @@ class MainActivity : Activity() {
 
     /** Показывает/скрывает часы: только если включены в настройках и нет открытых панелей/меню. */
     private fun updateClock() {
+        updateOsdFrostLoop()
         if (::clockView.isInitialized) {
             val show = clockOn && !panelOpen() && !osdVisible() && cur != null
             clockView.visibility = if (show) View.VISIBLE else View.GONE
@@ -3000,9 +3039,13 @@ class MainActivity : Activity() {
             val on = (w == 0)
             if (on != Glass.on) {
                 persistSetup()
-                prefs.edit().putBoolean("glass", on).putBoolean("reopen", true).apply()
-                Session.keep = true
-                recreate()
+                prefs.edit().putBoolean("glass", on).apply()
+                Glass.on = on && Theme.current.id != "contrast"
+                Glass.frostVideo = Glass.on
+                refreshOsdBackgrounds()
+                updateOsdFrostLoop()
+                btGlass.text = glassLabel()
+                if (Glass.on) frostFrame()
             }
         }
     }
@@ -3803,6 +3846,7 @@ class MainActivity : Activity() {
         osdPanel.animate().cancel()
         osdPanel.visibility = View.GONE
         osdPanel.alpha = 1f
+        updateOsdFrostLoop()
         updateClock()
         val lp = osdPanel.layoutParams as FrameLayout.LayoutParams
         lp.height = 0
