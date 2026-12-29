@@ -35,7 +35,11 @@ class Row(
     /** Ключ выбора: у источников и их групп заголовок отличается от ключа (например, «НТВ+ · Кино»). */
     val key: String = title,
     /** Состояние в архиве; [KIND_NONE] — обычный список без полоски. */
-    val kind: Int = KIND_NONE
+    val kind: Int = KIND_NONE,
+    /** Имя плейлиста (источника) — показывается в правой части строки списка каналов. */
+    val source: String = "",
+    /** Есть ли у канала архив: показывать значок архива справа. */
+    val archive: Boolean = false
 ) {
     companion object {
         const val KIND_NONE = 0
@@ -80,8 +84,27 @@ class RowAdapter(private val ctx: Context) : BaseAdapter() {
                     progressBackgroundTintList = ColorStateList.valueOf(Theme.stroke)
                 }, LinearLayout.LayoutParams(-1, px(3)).apply { topMargin = px(5) })
             }, lp)
-            // 3: значки справа
-            addView(TextView(ctx).apply { maxLines = 1; setTextColor(Theme.accent) }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
+            // 3: правая часть строки — имя плейлиста, значки (`▶`, `★`) и значок архива
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                // 0: имя плейлиста
+                addView(TextView(ctx).apply {
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    maxWidth = px(110)
+                    setTextColor(Theme.sub)
+                }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = px(4) })
+                // 1: значки состояния (`▶` играет, `★` избранное, `⇅` переносится)
+                addView(TextView(ctx).apply { maxLines = 1; setTextColor(Theme.accent) }, LinearLayout.LayoutParams(-2, -2))
+                // 2: значок архива (часы/стрелка назад)
+                addView(ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageResource(R.drawable.ic_rail_archive)
+                    setColorFilter(Theme.sub)
+                }, LinearLayout.LayoutParams(px(18), px(18)).apply { leftMargin = px(6) })
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
         }
         val r = rows[i]
         val comp = compact
@@ -130,10 +153,21 @@ class RowAdapter(private val ctx: Context) : BaseAdapter() {
             visibility = if (r.prog >= 0f && !comp) View.VISIBLE else View.GONE
             progress = (r.prog.coerceIn(0f, 1f) * 1000).toInt()
         }
-        (box.getChildAt(3) as TextView).apply {
-            visibility = if (r.mark.isEmpty() || comp) View.GONE else View.VISIBLE
+        val right = box.getChildAt(3) as LinearLayout
+        val sourceVisible = !comp && r.source.isNotEmpty()
+        (right.getChildAt(0) as TextView).apply {
+            visibility = if (sourceVisible) View.VISIBLE else View.GONE
+            text = r.source
+            textSize = 13f * UiScale.f
+        }
+        val markVisible = r.mark.isNotEmpty() && !comp
+        (right.getChildAt(1) as TextView).apply {
+            visibility = if (markVisible) View.VISIBLE else View.GONE
             text = r.mark; textSize = 18f * UiScale.f
         }
+        val archiveVisible = r.archive && !comp
+        right.getChildAt(2).visibility = if (archiveVisible) View.VISIBLE else View.GONE
+        right.visibility = if (sourceVisible || markVisible || archiveVisible) View.VISIBLE else View.GONE
         return box
     }
 }
