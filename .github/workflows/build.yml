@@ -65,7 +65,7 @@ jobs:
           echo "code=$((1000 + ${{ github.run_number }}))" >> "$GITHUB_OUTPUT"
       - name: Публикация релиза
         if: (github.event_name == 'push' && env.HAS_KEY == 'true') || (github.event_name == 'workflow_dispatch' && inputs.release)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           # тег = versionCode релиза (1000 + номер запуска): по числу из тега автообновление сравнивает сборки
           tag_name: v${{ steps.ver.outputs.code }}
